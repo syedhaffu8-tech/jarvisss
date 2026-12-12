@@ -21,6 +21,10 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,6 +43,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var hindiMode = true
     private var ttsReady = false
+
+    private val workerUrl =
+        "https://jarvis.syedhaffu8.workers.dev/"
 
     private val currentLocale: String
         get() = if (hindiMode) "hi-IN" else "en-IN"
@@ -135,9 +142,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val micButton = makeButton("🎤  TALK TO JARVIS")
         micButton.textSize = 18f
-        micButton.setOnClickListener {
-            listen()
-        }
+        micButton.setOnClickListener { listen() }
 
         val footer = TextView(this).apply {
             text = "VOICE CONTROL  •  SMART ASSISTANT"
@@ -220,7 +225,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                 if (!command.isNullOrBlank()) {
                     resultText.text = "You said:\n$command"
-                    handleCommand(command.lowercase(Locale.ROOT))
+                    handleCommand(command.trim())
                 } else {
                     status.text = "READY"
                 }
@@ -232,7 +237,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateLanguage() {
-        val locale = if (hindiMode) Locale("hi", "IN") else Locale("en", "IN")
+        val locale = if (hindiMode) Locale("hi", "IN")
+        else Locale("en", "IN")
+
         tts?.language = locale
 
         status.text = if (hindiMode) {
@@ -288,7 +295,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentLocale)
                 putExtra(
                     RecognizerIntent.EXTRA_PROMPT,
-                    if (hindiMode) "Jarvis sun raha hai..." else "Jarvis is listening..."
+                    if (hindiMode) "Jarvis sun raha hai..."
+                    else "Jarvis is listening..."
                 )
             }
 
@@ -302,7 +310,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun handleCommand(command: String) {
         memory.saveConversation("You: $command")
 
-        val name = extractName(command)
+        val lower = command.lowercase(Locale.ROOT)
+        val name = extractName(lower)
 
         when {
             name != null -> {
@@ -313,23 +322,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 )
             }
 
-            has(command, "what is my name", "mera naam kya hai", "do you know my name") -> {
+            has(lower, "what is my name", "mera naam kya hai", "do you know my name") -> {
                 val savedName = memory.get("user_name")
 
-                if (savedName != null) {
-                    speak(
-                        if (hindiMode) "Aapka naam $savedName hai."
-                        else "Your name is $savedName."
-                    )
-                } else {
-                    speak(
-                        if (hindiMode) "Aapne abhi tak apna naam nahi bataya."
-                        else "You have not told me your name yet."
-                    )
-                }
+                speak(
+                    if (savedName != null) "Aapka naam $savedName hai."
+                    else "Aapne abhi tak apna naam nahi bataya."
+                )
             }
 
-            has(command, "hello", "hi", "hey", "namaste", "salaam") -> {
+            has(lower, "hello", "hi", "hey", "namaste", "salaam") -> {
                 val savedName = memory.get("user_name")
                 speak(
                     if (hindiMode) "Hello ${savedName ?: "sir"}! Main aapki kya madad kar sakta hoon?"
@@ -337,39 +339,124 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 )
             }
 
-            has(command, "time", "samay", "kitne baje") -> {
+            has(lower, "time", "samay", "kitne baje") -> {
                 val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                 speak("The time is $time")
             }
 
-            has(command, "date", "tarikh", "aaj ki date") -> {
+            has(lower, "date", "tarikh", "aaj ki date") -> {
                 val date = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date())
                 speak("Today's date is $date")
             }
 
-            has(command, "youtube") -> openApp("com.google.android.youtube", "YouTube")
-            has(command, "whatsapp") -> openApp("com.whatsapp", "WhatsApp")
-            has(command, "instagram") -> openApp("com.instagram.android", "Instagram")
-            has(command, "facebook") -> openApp("com.facebook.katana", "Facebook")
+            has(lower, "youtube") -> openApp("com.google.android.youtube", "YouTube")
+            has(lower, "whatsapp") -> openApp("com.whatsapp", "WhatsApp")
+            has(lower, "instagram") -> openApp("com.instagram.android", "Instagram")
+            has(lower, "facebook") -> openApp("com.facebook.katana", "Facebook")
 
-            has(command, "camera") -> openCamera()
+            has(lower, "camera") -> openCamera()
 
-            has(command, "google", "search", "internet") -> openGoogleSearch(command)
+            has(lower, "google", "search", "internet") -> openGoogleSearch(command)
 
-            has(command, "open", "khol", "kholo", "chalao", "start") -> {
-                openInstalledApp(command)
+            has(lower, "open", "khol", "kholo", "chalao", "start") -> {
+                openInstalledApp(lower)
             }
 
-            else -> {
-                speak(
-                    if (hindiMode) {
-                        "Sir, ye command abhi mere basic commands mein nahi hai."
-                    } else {
-                        "Sir, this command is not available in my basic commands yet."
-                    }
-                )
-            }
+            else -> askGemini(command)
         }
+    }
+
+    private fun askGemini(message: String) {
+        status.text = "JARVIS THINKING..."
+        orb.active = true
+
+        Thread {
+            var connection: HttpURLConnection? = null
+
+            try {
+                val history = JSONArray()
+                val lines = memory.getConversation().lines().takeLast(20)
+
+                for (line in lines) {
+                    when {
+                        line.startsWith("You: ") -> {
+                            history.put(
+                                JSONObject()
+                                    .put("role", "user")
+                                    .put("text", line.removePrefix("You: "))
+                            )
+                        }
+
+                        line.startsWith("Jarvis: ") -> {
+                            history.put(
+                                JSONObject()
+                                    .put("role", "model")
+                                    .put("text", line.removePrefix("Jarvis: "))
+                            )
+                        }
+                    }
+                }
+
+                val body = JSONObject()
+                    .put("message", message)
+                    .put("history", history)
+
+                connection = URL(workerUrl).openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 20000
+                connection.readTimeout = 30000
+                connection.doOutput = true
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+
+                connection.outputStream.use {
+                    it.write(body.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val code = connection.responseCode
+
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val response = stream.bufferedReader().use { it.readText() }
+                val json = JSONObject(response)
+
+                if (code !in 200..299) {
+                    throw Exception(json.optString("error", "Gemini request failed"))
+                }
+
+                val answer = json.optString("reply", "").trim()
+
+                if (answer.isBlank()) {
+                    throw Exception("Empty AI response")
+                }
+
+                runOnUiThread {
+                    orb.active = false
+                    speak(answer)
+                }
+
+            } catch (e: Exception) {
+                runOnUiThread {
+                    orb.active = false
+                    status.text = "AI CONNECTION ERROR"
+                    speak(
+                        if (hindiMode) {
+                            "Sir, abhi AI se connection nahi ho pa raha. Internet ya API settings check kijiye."
+                        } else {
+                            "Sir, I cannot connect to the AI right now. Please check the internet or API settings."
+                        }
+                    )
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun extractName(command: String): String? {
@@ -427,10 +514,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun openGoogleSearch(command: String) {
         val query = command
-            .replace("search", "")
-            .replace("google", "")
-            .replace("on", "")
-            .replace("for", "")
+            .replace("search", "", ignoreCase = true)
+            .replace("google", "", ignoreCase = true)
+            .replace("on", "", ignoreCase = true)
+            .replace("for", "", ignoreCase = true)
             .trim()
 
         val url = if (query.isBlank()) {
