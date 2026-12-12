@@ -31,6 +31,22 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      - name: Download Speaker Verification Model
+        run: |
+          mkdir -p app/src/main/assets/voice
+
+          curl -fL --retry 3 \
+            "https://huggingface.co/vedk00/ecapa-voxceleb-speaker-embedding-onnx/resolve/main/model/ecapa-speaker-v1.onnx" \
+            -o app/src/main/assets/voice/ecapa-speaker-v1.onnx
+
+          curl -fL --retry 3 \
+            "https://huggingface.co/vedk00/ecapa-voxceleb-speaker-embedding-onnx/resolve/main/model/fbank-80x201-f32.bin" \
+            -o app/src/main/assets/voice/fbank-80x201-f32.bin
+
+          curl -fL --retry 3 \
+            "https://huggingface.co/vedk00/ecapa-voxceleb-speaker-embedding-onnx/resolve/main/manifest.json" \
+            -o app/src/main/assets/voice/manifest.json
+
       - name: Build APK
         run: gradle assembleDebug --stacktrace
 
