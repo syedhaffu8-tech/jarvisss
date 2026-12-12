@@ -10,7 +10,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -64,7 +67,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                100
+            )
         }
 
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -72,6 +78,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setupRecognizer()
         } else {
             status.text = "Speech recognition unavailable"
+        }
+
+        handleWakeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWakeIntent(intent)
+    }
+
+    private fun handleWakeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("WAKE_DETECTED", false) == true) {
+            intent.removeExtra("WAKE_DETECTED")
+
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED
+                ) {
+                    listen()
+                } else {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        100
+                    )
+                }
+            }, 700)
         }
     }
 
@@ -142,7 +175,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         val micButton = makeButton("🎤  TALK TO JARVIS")
         micButton.textSize = 18f
-        micButton.setOnClickListener { listen() }
+        micButton.setOnClickListener {
+            listen()
+        }
+
+        val backgroundRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val startButton = makeButton("START JARVIS")
+        val stopButton = makeButton("STOP JARVIS")
+
+        startButton.setOnClickListener {
+            startWakeWordService()
+        }
+
+        stopButton.setOnClickListener {
+            stopWakeWordService()
+        }
+
+        backgroundRow.addView(startButton)
+        backgroundRow.addView(stopButton)
 
         val footer = TextView(this).apply {
             text = "VOICE CONTROL  •  SMART ASSISTANT"
@@ -167,6 +221,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(resultText)
         root.addView(languageRow)
         root.addView(micButton)
+        root.addView(backgroundRow)
         root.addView(footer)
 
         setContentView(scroll)
@@ -182,6 +237,94 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val params = LinearLayout.LayoutParams(0, dp(55), 1f)
             params.setMargins(dp(5), dp(8), dp(5), dp(8))
             layoutParams = params
+        }
+    }
+
+    private fun startWakeWordService() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            val permissions = mutableListOf(
+                Manifest.permission.RECORD_AUDIO
+            )
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+
+            requestPermissions(
+                permissions.toTypedArray(),
+                101
+            )
+            return
+        }
+
+        try {
+            val serviceIntent = Intent(
+                this,
+                WakeWordService::class.java
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+
+            status.text = "JARVIS BACKGROUND LISTENING"
+            resultText.text =
+                "Listening for Hey Jarvis. Keep the service active."
+
+        } catch (e: Exception) {
+            status.text = "SERVICE START ERROR"
+            resultText.text =
+                "Could not start background listening. Check permissions."
+        }
+    }
+
+    private fun stopWakeWordService() {
+        val serviceIntent = Intent(
+            this,
+            WakeWordService::class.java
+        )
+
+        stopService(serviceIntent)
+
+        status.text = "BACKGROUND LISTENING STOPPED"
+        resultText.text = "Jarvis is no longer listening in the background."
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == 101) {
+            val audioGranted =
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+
+            if (audioGranted) {
+                startWakeWordService()
+            } else {
+                status.text = "MICROPHONE PERMISSION REQUIRED"
+            }
+        }
+
+        if (requestCode == 100) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED
+            ) {
+                status.text = "MICROPHONE READY"
+            } else {
+                status.text = "MICROPHONE PERMISSION DENIED"
+            }
         }
     }
 
@@ -276,7 +419,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                100
+            )
             return
         }
 
@@ -286,13 +432,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         try {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            val intent = Intent(
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            ).apply {
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentLocale)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentLocale)
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    currentLocale
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                    currentLocale
+                )
                 putExtra(
                     RecognizerIntent.EXTRA_PROMPT,
                     if (hindiMode) "Jarvis sun raha hai..."
@@ -340,27 +494,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             has(lower, "time", "samay", "kitne baje") -> {
-                val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+                val time = SimpleDateFormat(
+                    "hh:mm a",
+                    Locale.getDefault()
+                ).format(Date())
+
                 speak("The time is $time")
             }
 
             has(lower, "date", "tarikh", "aaj ki date") -> {
-                val date = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date())
+                val date = SimpleDateFormat(
+                    "dd MMMM yyyy",
+                    Locale.getDefault()
+                ).format(Date())
+
                 speak("Today's date is $date")
             }
 
-            has(lower, "youtube") -> openApp("com.google.android.youtube", "YouTube")
-            has(lower, "whatsapp") -> openApp("com.whatsapp", "WhatsApp")
-            has(lower, "instagram") -> openApp("com.instagram.android", "Instagram")
-            has(lower, "facebook") -> openApp("com.facebook.katana", "Facebook")
+            has(lower, "youtube") ->
+                openApp("com.google.android.youtube", "YouTube")
+
+            has(lower, "whatsapp") ->
+                openApp("com.whatsapp", "WhatsApp")
+
+            has(lower, "instagram") ->
+                openApp("com.instagram.android", "Instagram")
+
+            has(lower, "facebook") ->
+                openApp("com.facebook.katana", "Facebook")
 
             has(lower, "camera") -> openCamera()
 
-            has(lower, "google", "search", "internet") -> openGoogleSearch(command)
+            has(lower, "google", "search", "internet") ->
+                openGoogleSearch(command)
 
-            has(lower, "open", "khol", "kholo", "chalao", "start") -> {
+            has(lower, "open", "khol", "kholo", "chalao", "start") ->
                 openInstalledApp(lower)
-            }
 
             else -> askGemini(command)
         }
@@ -401,18 +570,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     .put("message", message)
                     .put("history", history)
 
-                connection = URL(workerUrl).openConnection() as HttpURLConnection
+                connection = URL(workerUrl).openConnection()
+                    as HttpURLConnection
+
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 20000
                 connection.readTimeout = 30000
                 connection.doOutput = true
+
                 connection.setRequestProperty(
                     "Content-Type",
                     "application/json"
                 )
 
                 connection.outputStream.use {
-                    it.write(body.toString().toByteArray(Charsets.UTF_8))
+                    it.write(
+                        body.toString().toByteArray(Charsets.UTF_8)
+                    )
                 }
 
                 val code = connection.responseCode
@@ -423,11 +597,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     connection.errorStream
                 }
 
-                val response = stream.bufferedReader().use { it.readText() }
+                val response = stream.bufferedReader().use {
+                    it.readText()
+                }
+
                 val json = JSONObject(response)
 
                 if (code !in 200..299) {
-                    throw Exception(json.optString("error", "Gemini request failed"))
+                    throw Exception(
+                        json.optString("error", "Gemini request failed")
+                    )
                 }
 
                 val answer = json.optString("reply", "").trim()
@@ -445,6 +624,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     orb.active = false
                     status.text = "AI CONNECTION ERROR"
+
                     speak(
                         if (hindiMode) {
                             "Sir, abhi AI se connection nahi ho pa raha. Internet ya API settings check kijiye."
@@ -479,7 +659,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                 if (name.isNotBlank()) {
                     return name.split(" ").joinToString(" ") {
-                        it.replaceFirstChar { char -> char.uppercase() }
+                        it.replaceFirstChar { char ->
+                            char.uppercase()
+                        }
                     }
                 }
             }
@@ -493,7 +675,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun openApp(packageName: String, appName: String) {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val launchIntent =
+            packageManager.getLaunchIntentForPackage(packageName)
 
         if (launchIntent != null) {
             speak("Opening $appName")
@@ -505,7 +688,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun openCamera() {
         try {
-            startActivity(Intent("android.media.action.IMAGE_CAPTURE"))
+            startActivity(
+                Intent("android.media.action.IMAGE_CAPTURE")
+            )
             speak("Opening camera")
         } catch (e: Exception) {
             speak("Camera is not available.")
@@ -532,7 +717,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun openWeb(url: String) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            )
         } catch (e: Exception) {
             speak("Unable to open the website.")
         }
@@ -544,11 +731,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
 
         for (app in apps) {
-            val label = packageManager.getApplicationLabel(app).toString()
+            val label =
+                packageManager.getApplicationLabel(app).toString()
 
             if (command.contains(label.lowercase(Locale.ROOT))) {
                 val launchIntent =
-                    packageManager.getLaunchIntentForPackage(app.packageName)
+                    packageManager.getLaunchIntentForPackage(
+                        app.packageName
+                    )
 
                 if (launchIntent != null) {
                     speak("Opening $label")
@@ -562,7 +752,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
     }
 
     override fun onDestroy() {
@@ -610,7 +802,9 @@ class JarvisOrb(context: android.content.Context) : View(context) {
         for (i in 0 until 48) {
             val angle = Math.toRadians(i * 7.5)
             val inner = radius * 1.2f
-            val outer = if (i % 4 == 0) radius * 1.38f else radius * 1.28f
+            val outer =
+                if (i % 4 == 0) radius * 1.38f
+                else radius * 1.28f
 
             canvas.drawLine(
                 cx + cos(angle).toFloat() * inner,
@@ -630,7 +824,9 @@ class JarvisOrb(context: android.content.Context) : View(context) {
         paint.alpha = 230
 
         val pulse = if (active) {
-            radius * (0.12f + (level.coerceIn(0f, 10f) / 100f))
+            radius * (
+                0.12f + (level.coerceIn(0f, 10f) / 100f)
+            )
         } else {
             radius * 0.12f
         }
@@ -646,8 +842,14 @@ class JarvisOrb(context: android.content.Context) : View(context) {
 
         for (i in 0 until 24) {
             val angle = Math.toRadians(i * 15.0)
+
             val wave = if (active) {
-                (sin(i.toDouble() + System.currentTimeMillis() / 180.0) * 10).toFloat()
+                (
+                    sin(
+                        i.toDouble() +
+                            System.currentTimeMillis() / 180.0
+                    ) * 10
+                ).toFloat()
             } else {
                 0f
             }
