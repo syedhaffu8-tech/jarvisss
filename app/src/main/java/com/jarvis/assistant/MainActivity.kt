@@ -1,9 +1,14 @@
 
 package com.jarvis.assistant
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -11,110 +16,245 @@ import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
+
     private lateinit var status: TextView
     private lateinit var resultText: TextView
+    private lateinit var orb: JarvisOrb
+
     private var hindiMode = true
     private var ttsReady = false
+    private var isListening = false
 
-    private val locale: String
+    private val currentLocale: String
         get() = if (hindiMode) "hi-IN" else "en-IN"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        window.statusBarColor = Color.rgb(3, 10, 25)
+        window.navigationBarColor = Color.rgb(3, 10, 25)
+
         tts = TextToSpeech(this, this)
+        createInterface()
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(24, 30, 24, 30)
-        }
-
-        val title = TextView(this).apply {
-            text = "J.A.R.V.I.S"
-            textSize = 32f
-            gravity = Gravity.CENTER
-        }
-
-        status = TextView(this).apply {
-            text = "Namaste! Main Jarvis hoon."
-            textSize = 20f
-            gravity = Gravity.CENTER
-        }
-
-        resultText = TextView(this).apply {
-            text = "Aapki command yahan dikhegi"
-            textSize = 16f
-            gravity = Gravity.CENTER
-        }
-
-        val hindi = Button(this).apply { text = "Hindi" }
-        val english = Button(this).apply { text = "English" }
-        val mic = Button(this).apply { text = "🎤 Speak to Jarvis" }
-
-        layout.addView(title)
-        layout.addView(status)
-        layout.addView(resultText)
-        layout.addView(hindi)
-        layout.addView(english)
-        layout.addView(mic)
-        setContentView(layout)
-
-        hindi.setOnClickListener {
-            hindiMode = true
-            updateLanguage()
-        }
-
-        english.setOnClickListener {
-            hindiMode = false
-            updateLanguage()
-        }
-
-        mic.setOnClickListener { listen() }
-
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(
-                arrayOf(android.Manifest.permission.RECORD_AUDIO), 1
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                100
             )
         }
 
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            recognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    status.text = "Sun raha hoon..."
-                }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    status.text = "Samajh raha hoon..."
-                }
-                override fun onError(error: Int) {
-                    status.text = "Dobara koshish karo."
-                }
-                override fun onResults(results: Bundle?) {
-                    val words = results?.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    )
-                    val command = words?.firstOrNull() ?: return
-                    resultText.text = command
+            setupRecognizer()
+        } else {
+            status.text = "Speech recognition unavailable"
+        }
+    }
+
+    private fun createInterface() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(25), dp(22), dp(20))
+            setBackgroundColor(Color.rgb(3, 10, 25))
+        }
+
+        val scroll = ScrollView(this)
+        scroll.addView(root)
+
+        val title = TextView(this).apply {
+            text = "J.A.R.V.I.S"
+            textSize = 32f
+            setTextColor(Color.rgb(0, 220, 255))
+            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+
+        val subtitle = TextView(this).apply {
+            text = "PERSONAL AI ASSISTANT"
+            textSize = 11f
+            letterSpacing = 0.3f
+            setTextColor(Color.rgb(100, 170, 210))
+            gravity = Gravity.CENTER
+        }
+
+        status = TextView(this).apply {
+            text = "SYSTEM ONLINE"
+            textSize = 14f
+            setTextColor(Color.rgb(0, 220, 255))
+            gravity = Gravity.CENTER
+        }
+
+        orb = JarvisOrb(this)
+
+        resultText = TextView(this).apply {
+            text = "Hello! I am Jarvis.\nHow can I help you?"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(15), dp(10), dp(15))
+        }
+
+        val languageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val hindiButton = makeButton("HINDI")
+        val englishButton = makeButton("ENGLISH")
+
+        hindiButton.setOnClickListener {
+            hindiMode = true
+            updateLanguage()
+        }
+
+        englishButton.setOnClickListener {
+            hindiMode = false
+            updateLanguage()
+        }
+
+        languageRow.addView(hindiButton)
+        languageRow.addView(englishButton)
+
+        val micButton = makeButton("🎤  TALK TO JARVIS")
+        micButton.textSize = 18f
+        micButton.setOnClickListener {
+            listen()
+        }
+
+        val footer = TextView(this).apply {
+            text = "VOICE CONTROL  •  SMART ASSISTANT"
+            textSize = 10f
+            setTextColor(Color.rgb(65, 120, 160))
+            gravity = Gravity.CENTER
+        }
+
+        root.addView(title)
+        root.addView(subtitle)
+        root.addView(status)
+
+        root.addView(
+            orb,
+            LinearLayout.LayoutParams(
+                dp(260),
+                dp(260)
+            ).apply {
+                gravity = Gravity.CENTER
+                topMargin = dp(12)
+                bottomMargin = dp(12)
+            }
+        )
+
+        root.addView(resultText)
+        root.addView(languageRow)
+        root.addView(micButton)
+        root.addView(footer)
+
+        setContentView(scroll)
+    }
+
+    private fun makeButton(label: String): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.rgb(0, 220, 255))
+            setBackgroundColor(Color.rgb(10, 35, 65))
+
+            val params = LinearLayout.LayoutParams(
+                0,
+                dp(55),
+                1f
+            )
+            params.setMargins(dp(5), dp(8), dp(5), dp(8))
+            layoutParams = params
+        }
+    }
+
+    private fun setupRecognizer() {
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+
+            override fun onReadyForSpeech(params: Bundle?) {
+                status.text = "LISTENING..."
+                orb.active = true
+            }
+
+            override fun onBeginningOfSpeech() {
+                status.text = "HEARING YOUR VOICE"
+            }
+
+            override fun onRmsChanged(rmsdB: Float) {
+                orb.level = rmsdB
+            }
+
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                status.text = "PROCESSING..."
+                orb.active = false
+            }
+
+            override fun onError(error: Int) {
+                isListening = false
+                orb.active = false
+                status.text = "READY"
+                resultText.text = "I couldn't hear that. Please try again."
+            }
+
+            override fun onResults(results: Bundle?) {
+                isListening = false
+                orb.active = false
+
+                val matches = results?.getStringArrayList(
+                    SpeechRecognizer.RESULTS_RECOGNITION
+                )
+
+                val command = matches?.firstOrNull()
+
+                if (!command.isNullOrBlank()) {
+                    resultText.text = "You said:\n$command"
                     handleCommand(command.lowercase(Locale.ROOT))
+                } else {
+                    status.text = "READY"
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {}
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+    }
+
+    private fun updateLanguage() {
+        val locale = if (hindiMode) {
+            Locale("hi", "IN")
+        } else {
+            Locale("en", "IN")
+        }
+
+        tts?.language = locale
+
+        status.text = if (hindiMode) {
+            "HINDI MODE ACTIVE"
+        } else {
+            "ENGLISH MODE ACTIVE"
         }
     }
 
@@ -125,196 +265,313 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun updateLanguage() {
-        val language = if (hindiMode) Locale("hi", "IN")
-                       else Locale("en", "IN")
-        val result = tts?.setLanguage(language)
-        status.text = if (hindiMode) "Hindi mode chalu hai."
-                      else "English mode is on."
-        if (result == TextToSpeech.LANG_MISSING_DATA ||
-            result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            status.text = "Voice language available nahi hai."
-        }
-    }
-
     private fun speak(message: String) {
-        status.text = message
+        status.text = "JARVIS SPEAKING"
+        resultText.text = message
+
         if (ttsReady) {
-            tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+            tts?.speak(
+                message,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "JARVIS_SPEECH"
+            )
         }
     }
 
     private fun listen() {
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(
-                arrayOf(android.Manifest.permission.RECORD_AUDIO), 1
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                100
             )
             return
         }
 
-        val speech = recognizer
-        if (speech == null) {
-            speak("Speech service available nahi hai.")
+        if (recognizer == null) {
+            speak("Speech recognition is not available.")
             return
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    currentLocale
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                    currentLocale
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    if (hindiMode) "Jarvis sun raha hai..." else "Jarvis is listening..."
+                )
+            }
+
+            isListening = true
+            recognizer?.startListening(intent)
+
+        } catch (e: Exception) {
+            isListening = false
+            speak("Unable to start voice recognition.")
         }
-        speech.startListening(intent)
     }
 
-    private fun handleCommand(raw: String) {
-        val command = raw.lowercase(Locale.ROOT)
-
+    private fun handleCommand(command: String) {
         when {
-            has(command, "hello", "hi", "namaste", "salaam",
-                "हेलो", "नमस्ते", "सलाम") -> {
-                speak("Namaste! Aap kaise hain?")
+            has(command, "hello", "hi", "hey", "namaste", "salaam") -> {
+                speak(
+                    if (hindiMode) "Hello sir! Main aapki kya madad kar sakta hoon?"
+                    else "Hello sir! How can I help you?"
+                )
             }
 
-            has(command, "time", "samay", "kitne baje", "समय") -> {
+            has(command, "time", "samay", "kitne baje") -> {
                 val time = SimpleDateFormat(
-                    "hh:mm a", Locale.getDefault()
+                    "hh:mm a",
+                    Locale.getDefault()
                 ).format(Date())
-                speak("Abhi $time baj rahe hain.")
+
+                speak("The time is $time")
             }
 
-            has(command, "date", "today date", "tarikh", "तारीख") -> {
+            has(command, "date", "tarikh", "aaj ki date") -> {
                 val date = SimpleDateFormat(
-                    "dd MMMM yyyy", Locale.getDefault()
+                    "dd MMMM yyyy",
+                    Locale.getDefault()
                 ).format(Date())
-                speak("Aaj $date hai.")
+
+                speak("Today's date is $date")
             }
 
-            has(command, "youtube", "यूट्यूब") -> {
+            has(command, "youtube") -> {
                 openApp("com.google.android.youtube", "YouTube")
             }
 
-            has(command, "whatsapp", "व्हाट्सएप", "व्हाट्सऐप",
-                "व्हाट्स अप") -> {
+            has(command, "whatsapp") -> {
                 openApp("com.whatsapp", "WhatsApp")
             }
 
-            has(command, "instagram", "इंस्टाग्राम") -> {
+            has(command, "instagram") -> {
                 openApp("com.instagram.android", "Instagram")
             }
 
-            has(command, "facebook", "फेसबुक") -> {
+            has(command, "facebook") -> {
                 openApp("com.facebook.katana", "Facebook")
             }
 
-            has(command, "camera", "कैमरा") -> {
-                val intent = Intent("android.media.action.IMAGE_CAPTURE")
-                try {
-                    startActivity(intent)
-                    speak("Camera khol raha hoon.")
-                } catch (e: Exception) {
-                    speak("Camera nahi khul saka.")
-                }
+            has(command, "camera") -> {
+                openCamera()
             }
 
-            has(command, "google", "गूगल") &&
-                !has(command, "search", "khojo", "खोजो") -> {
-                openWeb("https://www.google.com")
+            has(command, "google", "search", "internet") -> {
+                openGoogleSearch(command)
             }
 
-            has(command, "search", "khojo", "google par",
-                "खोजो", "सर्च") -> {
-                val query = command
-                    .replace("search karo", "")
-                    .replace("search", "")
-                    .replace("google par", "")
-                    .replace("khojo", "")
-                    .replace("खोजो", "")
-                    .replace("सर्च", "")
-                    .trim()
-
-                if (query.isNotBlank()) {
-                    speak("Internet par search kar raha hoon.")
-                    openWeb(
-                        "https://www.google.com/search?q=${Uri.encode(query)}"
-                    )
-                } else {
-                    speak("Kya search karna hai?")
-                }
-            }
-
-            has(command, "open", "khol", "kholo", "chalao",
-                "ओपन", "खोलो", "खोल") -> {
+            has(command, "open", "khol", "kholo", "chalao", "start") -> {
                 openInstalledApp(command)
             }
 
             else -> {
-                speak("Maaf kijiye, ye command abhi mujhe nahi aati.")
+                speak(
+                    if (hindiMode) {
+                        "Sir, ye command abhi mere basic commands mein nahi hai."
+                    } else {
+                        "Sir, this command is not available in my basic commands yet."
+                    }
+                )
             }
         }
     }
 
-    private fun has(text: String, vararg words: String): Boolean {
-        return words.any { text.contains(it) }
+    private fun has(command: String, vararg words: String): Boolean {
+        return words.any { command.contains(it) }
     }
 
-    private fun openApp(packageName: String, name: String) {
-        val launch = packageManager.getLaunchIntentForPackage(packageName)
-        if (launch != null) {
-            speak("$name khol raha hoon.")
-            startActivity(launch)
+    private fun openApp(packageName: String, appName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+
+        if (launchIntent != null) {
+            speak("Opening $appName")
+            startActivity(launchIntent)
         } else {
-            speak("$name phone mein nahi mila.")
+            speak("$appName is not installed.")
+        }
+    }
+
+    private fun openCamera() {
+        try {
+            val intent = Intent("android.media.action.IMAGE_CAPTURE")
+            startActivity(intent)
+            speak("Opening camera")
+        } catch (e: Exception) {
+            speak("Camera is not available.")
+        }
+    }
+
+    private fun openGoogleSearch(command: String) {
+        val query = command
+            .replace("search", "")
+            .replace("google", "")
+            .replace("on", "")
+            .replace("for", "")
+            .trim()
+
+        val url = if (query.isBlank()) {
+            "https://www.google.com"
+        } else {
+            "https://www.google.com/search?q=${Uri.encode(query)}"
+        }
+
+        speak("Searching on Google")
+        openWeb(url)
+    }
+
+    private fun openWeb(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            speak("Unable to open the website.")
         }
     }
 
     private fun openInstalledApp(command: String) {
-        val packages = packageManager.getInstalledPackages(0)
+        val apps = packageManager.getInstalledApplications(
+            PackageManager.GET_META_DATA
+        )
 
-        val app = packages.firstOrNull { info ->
-            val label = info.applicationInfo?.loadLabel(packageManager)
-                ?.toString()?.lowercase(Locale.ROOT) ?: ""
-            val cleanCommand = command
-                .replace("open", "")
-                .replace("khol", "")
-                .replace("kholo", "")
-                .replace("chalao", "")
-                .replace("ओपन", "")
-                .replace("खोलो", "")
-                .replace("खोल", "")
-                .trim()
+        for (app in apps) {
+            val label = packageManager
+                .getApplicationLabel(app)
+                .toString()
 
-            cleanCommand.isNotBlank() &&
-                (label == cleanCommand || label.contains(cleanCommand))
-        }
+            if (command.contains(label.lowercase(Locale.ROOT))) {
+                val launchIntent =
+                    packageManager.getLaunchIntentForPackage(app.packageName)
 
-        if (app != null) {
-            val launch = packageManager.getLaunchIntentForPackage(
-                app.packageName
-            )
-            if (launch != null) {
-                speak("App khol raha hoon.")
-                startActivity(launch)
-            } else {
-                speak("Is app ko nahi khol sakta.")
+                if (launchIntent != null) {
+                    speak("Opening $label")
+                    startActivity(launchIntent)
+                    return
+                }
             }
-        } else {
-            speak("Ye app nahi mila.")
         }
+
+        speak("I could not find that app.")
     }
 
-    private fun openWeb(url: String) {
-        speak("Website khol raha hoon.")
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
     }
 
     override fun onDestroy() {
         recognizer?.destroy()
+        tts?.stop()
         tts?.shutdown()
         super.onDestroy()
     }
 }
 
+class JarvisOrb(context: android.content.Context) : View(context) {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    var active = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var level = 0f
+
+    private val cyan = Color.rgb(0, 220, 255)
+    private val blue = Color.rgb(0, 100, 220)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+
+        val cx = width / 2f
+        val cy = height / 2f
+        val radius = width.coerceAtMost(height) * 0.34f
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = cyan
+        paint.alpha = 180
+
+        canvas.drawCircle(cx, cy, radius, paint)
+        canvas.drawCircle(cx, cy, radius * 0.82f, paint)
+
+        paint.strokeWidth = 1.5f
+        paint.alpha = 120
+
+        canvas.drawCircle(cx, cy, radius * 1.15f, paint)
+
+        for (i in 0 until 48) {
+            val angle = Math.toRadians(i * 7.5)
+            val inner = radius * 1.2f
+            val outer = if (i % 4 == 0) radius * 1.38f else radius * 1.28f
+
+            val x1 = cx + cos(angle).toFloat() * inner
+            val y1 = cy + sin(angle).toFloat() * inner
+            val x2 = cx + cos(angle).toFloat() * outer
+            val y2 = cy + sin(angle).toFloat() * outer
+
+            canvas.drawLine(x1, y1, x2, y2, paint)
+        }
+
+        paint.style = Paint.Style.FILL
+        paint.color = blue
+        paint.alpha = 70
+        canvas.drawCircle(cx, cy, radius * 0.72f, paint)
+
+        paint.color = cyan
+        paint.alpha = 230
+
+        val pulse = if (active) {
+            radius * (0.12f + (level.coerceIn(0f, 10f) / 100f))
+        } else {
+            radius * 0.12f
+        }
+
+        canvas.drawCircle(cx, cy, pulse, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.alpha = 200
+
+        canvas.drawCircle(cx, cy, radius * 0.55f, paint)
+
+        paint.strokeWidth = 2f
+
+        for (i in 0 until 24) {
+            val angle = Math.toRadians(i * 15.0)
+            val wave = if (active) {
+                (sin(i.toDouble() + System.currentTimeMillis() / 180.0) * 10).toFloat()
+            } else {
+                0f
+            }
+
+            val r1 = radius * 0.88f
+            val r2 = r1 + 7f + wave
+
+            val x1 = cx + cos(angle).toFloat() * r1
+            val y1 = cy + sin(angle).toFloat() * r1
+            val x2 = cx + cos(angle).toFloat() * r2
+            val y2 = cy + sin(angle).toFloat() * r2
+
+            canvas.drawLine(x1, y1, x2, y2, paint)
+        }
+
+        if (active) {
+            postInvalidateDelayed(40)
+        }
+    }
+}
