@@ -31,6 +31,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
+    private lateinit var memory: MemoryManager
 
     private lateinit var status: TextView
     private lateinit var resultText: TextView
@@ -38,13 +39,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private var hindiMode = true
     private var ttsReady = false
-    private var isListening = false
 
     private val currentLocale: String
         get() = if (hindiMode) "hi-IN" else "en-IN"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        memory = MemoryManager(this)
 
         window.statusBarColor = Color.rgb(3, 10, 25)
         window.navigationBarColor = Color.rgb(3, 10, 25)
@@ -55,10 +57,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                100
-            )
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
         }
 
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -153,10 +152,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         root.addView(
             orb,
-            LinearLayout.LayoutParams(
-                dp(260),
-                dp(260)
-            ).apply {
+            LinearLayout.LayoutParams(dp(260), dp(260)).apply {
                 gravity = Gravity.CENTER
                 topMargin = dp(12)
                 bottomMargin = dp(12)
@@ -178,11 +174,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.rgb(0, 220, 255))
             setBackgroundColor(Color.rgb(10, 35, 65))
 
-            val params = LinearLayout.LayoutParams(
-                0,
-                dp(55),
-                1f
-            )
+            val params = LinearLayout.LayoutParams(0, dp(55), 1f)
             params.setMargins(dp(5), dp(8), dp(5), dp(8))
             layoutParams = params
         }
@@ -212,14 +204,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             override fun onError(error: Int) {
-                isListening = false
                 orb.active = false
                 status.text = "READY"
                 resultText.text = "I couldn't hear that. Please try again."
             }
 
             override fun onResults(results: Bundle?) {
-                isListening = false
                 orb.active = false
 
                 val matches = results?.getStringArrayList(
@@ -237,18 +227,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             override fun onPartialResults(partialResults: Bundle?) {}
-
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
     }
 
     private fun updateLanguage() {
-        val locale = if (hindiMode) {
-            Locale("hi", "IN")
-        } else {
-            Locale("en", "IN")
-        }
-
+        val locale = if (hindiMode) Locale("hi", "IN") else Locale("en", "IN")
         tts?.language = locale
 
         status.text = if (hindiMode) {
@@ -269,6 +253,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         status.text = "JARVIS SPEAKING"
         resultText.text = message
 
+        memory.saveConversation("Jarvis: $message")
+
         if (ttsReady) {
             tts?.speak(
                 message,
@@ -283,10 +269,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                100
-            )
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
             return
         }
 
@@ -301,79 +284,77 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    currentLocale
-                )
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                    currentLocale
-                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentLocale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentLocale)
                 putExtra(
                     RecognizerIntent.EXTRA_PROMPT,
                     if (hindiMode) "Jarvis sun raha hai..." else "Jarvis is listening..."
                 )
             }
 
-            isListening = true
             recognizer?.startListening(intent)
 
         } catch (e: Exception) {
-            isListening = false
             speak("Unable to start voice recognition.")
         }
     }
 
     private fun handleCommand(command: String) {
+        memory.saveConversation("You: $command")
+
+        val name = extractName(command)
+
         when {
-            has(command, "hello", "hi", "hey", "namaste", "salaam") -> {
+            name != null -> {
+                memory.save("user_name", name)
                 speak(
-                    if (hindiMode) "Hello sir! Main aapki kya madad kar sakta hoon?"
-                    else "Hello sir! How can I help you?"
+                    if (hindiMode) "Theek hai sir, main aapka naam $name yaad rakhunga."
+                    else "Okay sir, I will remember your name as $name."
+                )
+            }
+
+            has(command, "what is my name", "mera naam kya hai", "do you know my name") -> {
+                val savedName = memory.get("user_name")
+
+                if (savedName != null) {
+                    speak(
+                        if (hindiMode) "Aapka naam $savedName hai."
+                        else "Your name is $savedName."
+                    )
+                } else {
+                    speak(
+                        if (hindiMode) "Aapne abhi tak apna naam nahi bataya."
+                        else "You have not told me your name yet."
+                    )
+                }
+            }
+
+            has(command, "hello", "hi", "hey", "namaste", "salaam") -> {
+                val savedName = memory.get("user_name")
+                speak(
+                    if (hindiMode) "Hello ${savedName ?: "sir"}! Main aapki kya madad kar sakta hoon?"
+                    else "Hello ${savedName ?: "sir"}! How can I help you?"
                 )
             }
 
             has(command, "time", "samay", "kitne baje") -> {
-                val time = SimpleDateFormat(
-                    "hh:mm a",
-                    Locale.getDefault()
-                ).format(Date())
-
+                val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                 speak("The time is $time")
             }
 
             has(command, "date", "tarikh", "aaj ki date") -> {
-                val date = SimpleDateFormat(
-                    "dd MMMM yyyy",
-                    Locale.getDefault()
-                ).format(Date())
-
+                val date = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date())
                 speak("Today's date is $date")
             }
 
-            has(command, "youtube") -> {
-                openApp("com.google.android.youtube", "YouTube")
-            }
+            has(command, "youtube") -> openApp("com.google.android.youtube", "YouTube")
+            has(command, "whatsapp") -> openApp("com.whatsapp", "WhatsApp")
+            has(command, "instagram") -> openApp("com.instagram.android", "Instagram")
+            has(command, "facebook") -> openApp("com.facebook.katana", "Facebook")
 
-            has(command, "whatsapp") -> {
-                openApp("com.whatsapp", "WhatsApp")
-            }
+            has(command, "camera") -> openCamera()
 
-            has(command, "instagram") -> {
-                openApp("com.instagram.android", "Instagram")
-            }
-
-            has(command, "facebook") -> {
-                openApp("com.facebook.katana", "Facebook")
-            }
-
-            has(command, "camera") -> {
-                openCamera()
-            }
-
-            has(command, "google", "search", "internet") -> {
-                openGoogleSearch(command)
-            }
+            has(command, "google", "search", "internet") -> openGoogleSearch(command)
 
             has(command, "open", "khol", "kholo", "chalao", "start") -> {
                 openInstalledApp(command)
@@ -389,6 +370,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 )
             }
         }
+    }
+
+    private fun extractName(command: String): String? {
+        val prefixes = listOf(
+            "remember my name is",
+            "my name is",
+            "remember that my name is",
+            "mera naam",
+            "my name"
+        )
+
+        for (prefix in prefixes) {
+            if (command.startsWith(prefix)) {
+                val name = command.removePrefix(prefix)
+                    .replace("yaad rakhna", "")
+                    .replace("yaad rakh", "")
+                    .replace("hai", "")
+                    .trim()
+                    .trimEnd('.', '!', '?')
+
+                if (name.isNotBlank()) {
+                    return name.split(" ").joinToString(" ") {
+                        it.replaceFirstChar { char -> char.uppercase() }
+                    }
+                }
+            }
+        }
+
+        return null
     }
 
     private fun has(command: String, vararg words: String): Boolean {
@@ -408,8 +418,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun openCamera() {
         try {
-            val intent = Intent("android.media.action.IMAGE_CAPTURE")
-            startActivity(intent)
+            startActivity(Intent("android.media.action.IMAGE_CAPTURE"))
             speak("Opening camera")
         } catch (e: Exception) {
             speak("Camera is not available.")
@@ -448,9 +457,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         )
 
         for (app in apps) {
-            val label = packageManager
-                .getApplicationLabel(app)
-                .toString()
+            val label = packageManager.getApplicationLabel(app).toString()
 
             if (command.contains(label.lowercase(Locale.ROOT))) {
                 val launchIntent =
@@ -511,7 +518,6 @@ class JarvisOrb(context: android.content.Context) : View(context) {
 
         paint.strokeWidth = 1.5f
         paint.alpha = 120
-
         canvas.drawCircle(cx, cy, radius * 1.15f, paint)
 
         for (i in 0 until 48) {
@@ -519,12 +525,13 @@ class JarvisOrb(context: android.content.Context) : View(context) {
             val inner = radius * 1.2f
             val outer = if (i % 4 == 0) radius * 1.38f else radius * 1.28f
 
-            val x1 = cx + cos(angle).toFloat() * inner
-            val y1 = cy + sin(angle).toFloat() * inner
-            val x2 = cx + cos(angle).toFloat() * outer
-            val y2 = cy + sin(angle).toFloat() * outer
-
-            canvas.drawLine(x1, y1, x2, y2, paint)
+            canvas.drawLine(
+                cx + cos(angle).toFloat() * inner,
+                cy + sin(angle).toFloat() * inner,
+                cx + cos(angle).toFloat() * outer,
+                cy + sin(angle).toFloat() * outer,
+                paint
+            )
         }
 
         paint.style = Paint.Style.FILL
@@ -546,7 +553,6 @@ class JarvisOrb(context: android.content.Context) : View(context) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 3f
         paint.alpha = 200
-
         canvas.drawCircle(cx, cy, radius * 0.55f, paint)
 
         paint.strokeWidth = 2f
@@ -562,12 +568,13 @@ class JarvisOrb(context: android.content.Context) : View(context) {
             val r1 = radius * 0.88f
             val r2 = r1 + 7f + wave
 
-            val x1 = cx + cos(angle).toFloat() * r1
-            val y1 = cy + sin(angle).toFloat() * r1
-            val x2 = cx + cos(angle).toFloat() * r2
-            val y2 = cy + sin(angle).toFloat() * r2
-
-            canvas.drawLine(x1, y1, x2, y2, paint)
+            canvas.drawLine(
+                cx + cos(angle).toFloat() * r1,
+                cy + sin(angle).toFloat() * r1,
+                cx + cos(angle).toFloat() * r2,
+                cy + sin(angle).toFloat() * r2,
+                paint
+            )
         }
 
         if (active) {
