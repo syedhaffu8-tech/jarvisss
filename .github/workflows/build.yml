@@ -47,6 +47,12 @@ jobs:
             "https://huggingface.co/vedk00/ecapa-voxceleb-speaker-embedding-onnx/resolve/main/manifest.json" \
             -o app/src/main/assets/voice/manifest.json
 
+      - name: Inspect Voice Model
+        run: |
+          pip install onnx
+
+          python -c "import onnx; m=onnx.load('app/src/main/assets/voice/ecapa-speaker-v1.onnx'); print('MODEL INPUTS:'); [print(x.name, x.type.tensor_type.elem_type, [d.dim_value for d in x.type.tensor_type.shape.dim]) for x in m.graph.input]; print('MODEL OUTPUTS:'); [print(x.name, x.type.tensor_type.elem_type, [d.dim_value for d in x.type.tensor_type.shape.dim]) for x in m.graph.output]"
+
       - name: Build APK
         run: gradle assembleDebug --stacktrace
 
