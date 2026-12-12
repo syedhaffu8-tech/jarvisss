@@ -28,4 +28,5 @@ android {
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.25.1")
+    implementation("com.github.wendykierp:JTransforms:3.2")
 }
