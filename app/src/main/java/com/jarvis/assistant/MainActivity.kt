@@ -1,6 +1,5 @@
 
 package com.jarvis.assistant
-
 import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
