@@ -3,6 +3,7 @@ package com.jarvis.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
@@ -16,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.telecom.TelecomManager
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -38,6 +40,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         private const val MIC_PERMISSION = 100
         private const val NOTIFICATION_PERMISSION = 101
         private const val AUDIO_FILES_PERMISSION = 102
+        private const val DIALER_REQUEST = 103
     }
 
     private var tts: TextToSpeech? = null
@@ -285,6 +288,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         backgroundRow.addView(startButton)
         backgroundRow.addView(stopButton)
 
+        val dialerButton = makeButton("MAKE JARVIS DEFAULT PHONE APP")
+        dialerButton.setOnClickListener {
+            requestDefaultDialer()
+        }
+
         val footer = TextView(this).apply {
             text = "VOICE CONTROL  •  SMART ASSISTANT"
             textSize = 10f
@@ -308,6 +316,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(resultText)
         root.addView(languageRow)
         root.addView(micButton)
+        root.addView(dialerButton)
         root.addView(backgroundRow)
         root.addView(footer)
 
@@ -328,6 +337,82 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             )
             params.setMargins(dp(5), dp(8), dp(5), dp(8))
             layoutParams = params
+        }
+    }
+
+    private fun requestDefaultDialer() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleManager = getSystemService(RoleManager::class.java)
+
+                if (roleManager == null) {
+                    status.text = "DIALER ROLE UNAVAILABLE"
+                    return
+                }
+
+                if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) {
+                    status.text = "JARVIS IS DEFAULT PHONE APP"
+                    speak("Jarvis is already your default phone app.")
+                    return
+                }
+
+                if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+                    startActivityForResult(
+                        roleManager.createRequestRoleIntent(
+                            RoleManager.ROLE_DIALER
+                        ),
+                        DIALER_REQUEST
+                    )
+                } else {
+                    status.text = "DIALER ROLE NOT AVAILABLE"
+                }
+
+            } else {
+                val intent = Intent(
+                    TelecomManager.ACTION_CHANGE_DEFAULT_DIALER
+                ).apply {
+                    putExtra(
+                        TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME,
+                        packageName
+                    )
+                }
+
+                startActivityForResult(intent, DIALER_REQUEST)
+            }
+
+        } catch (e: Exception) {
+            status.text = "DEFAULT DIALER SETUP FAILED"
+            resultText.text = e.message
+        }
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == DIALER_REQUEST) {
+            val isDefault = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                getSystemService(RoleManager::class.java)
+                    ?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+            } else {
+                getSystemService(TelecomManager::class.java)
+                    ?.defaultDialerPackage == packageName
+            }
+
+            if (isDefault) {
+                status.text = "JARVIS IS DEFAULT PHONE APP"
+                resultText.text =
+                    "Jarvis is now selected as your default phone app."
+                speak("Jarvis is now your default phone app, sir.")
+            } else {
+                status.text = "DEFAULT PHONE APP NOT CHANGED"
+                resultText.text =
+                    "You did not select Jarvis as the default phone app."
+            }
         }
     }
 
