@@ -904,6 +904,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ).toInt()
     }
 
+    // BACK BUTTON: keep JARVIS service running in background
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        moveTaskToBack(true)
+    }
+
     override fun onDestroy() {
         recognizer?.cancel()
         recognizer?.destroy()
