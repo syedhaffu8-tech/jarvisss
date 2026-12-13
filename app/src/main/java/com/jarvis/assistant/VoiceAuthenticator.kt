@@ -2,9 +2,11 @@
 package com.jarvis.assistant
 
 import android.content.Context
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import org.jtransforms.fft.DoubleFFT_1D
 import java.io.File
 import java.nio.ByteBuffer
@@ -31,7 +33,6 @@ class VoiceAuthenticator(context: Context) {
     }
 
     private val appContext = context.applicationContext
-
     private val environment = OrtEnvironment.getEnvironment()
 
     private val preferences = appContext.getSharedPreferences(
@@ -55,7 +56,7 @@ class VoiceAuthenticator(context: Context) {
     private fun copyAsset(name: String): File {
         val output = File(
             appContext.filesDir,
-            name.substringAfterLast("/")
+            "ecapa-speaker-v1-runtime.onnx"
         )
 
         if (!output.exists() || output.length() == 0L) {
@@ -84,6 +85,52 @@ class VoiceAuthenticator(context: Context) {
 
         return FloatArray(MEL_BINS * FREQ_BINS).also {
             buffer.get(it)
+        }
+    }
+
+    private fun getInputType(name: String): OnnxJavaType {
+        val node = session.inputInfo[name]
+            ?: throw IllegalStateException(
+                "Voice model input missing: $name"
+            )
+
+        val info = node.info as? TensorInfo
+            ?: throw IllegalStateException(
+                "Invalid model input information: $name"
+            )
+
+        return info.type
+    }
+
+    private fun createLengthTensor(frameCount: Int): OnnxTensor {
+        return when (getInputType("feature_lens")) {
+
+            OnnxJavaType.INT64 -> {
+                OnnxTensor.createTensor(
+                    environment,
+                    LongBuffer.wrap(
+                        longArrayOf(frameCount.toLong())
+                    ),
+                    longArrayOf(1L)
+                )
+            }
+
+            OnnxJavaType.FLOAT -> {
+                OnnxTensor.createTensor(
+                    environment,
+                    FloatBuffer.wrap(
+                        floatArrayOf(frameCount.toFloat())
+                    ),
+                    longArrayOf(1L)
+                )
+            }
+
+            else -> {
+                throw IllegalStateException(
+                    "Unsupported feature_lens input type: " +
+                    getInputType("feature_lens")
+                )
+            }
         }
     }
 
@@ -189,6 +236,10 @@ class VoiceAuthenticator(context: Context) {
     fun createEmbedding(pcm: ShortArray): FloatArray {
         val (features, frameCount) = makeFeatures(pcm)
 
+        require(getInputType("features") == OnnxJavaType.FLOAT) {
+            "The model's features input is not FLOAT"
+        }
+
         val featureTensor = OnnxTensor.createTensor(
             environment,
             FloatBuffer.wrap(features),
@@ -199,11 +250,7 @@ class VoiceAuthenticator(context: Context) {
             )
         )
 
-        val lengthTensor = OnnxTensor.createTensor(
-            environment,
-            LongBuffer.wrap(longArrayOf(frameCount.toLong())),
-            longArrayOf(1L)
-        )
+        val lengthTensor = createLengthTensor(frameCount)
 
         try {
             val inputs: Map<String, OnnxTensor> = mapOf(
