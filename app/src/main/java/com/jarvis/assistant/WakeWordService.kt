@@ -1,3 +1,4 @@
+
 package com.jarvis.assistant
 
 import android.app.Notification
@@ -53,10 +54,6 @@ class WakeWordService : Service() {
     private var ttsReady = false
     private var wakeTriggered = false
 
-    // Preferred installed voices.
-    private var britishVoice: android.speech.tts.Voice? = null
-    private var hindiVoice: android.speech.tts.Voice? = null
-
     private var sessionAuthenticated = false
 
     private var pendingSpeech: String? = null
@@ -108,31 +105,6 @@ class WakeWordService : Service() {
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
 
-                    // Prefer British English and Hindi voices.
-                    val availableVoices = tts?.voices.orEmpty()
-
-                    britishVoice = availableVoices
-                        .filter {
-                            it.locale.language == "en" &&
-                                it.locale.country == "GB"
-                        }
-                        .firstOrNull { !it.isNetworkConnectionRequired }
-                        ?: availableVoices.firstOrNull {
-                            it.locale.language == "en" &&
-                                it.locale.country == "GB"
-                        }
-
-                    hindiVoice = availableVoices
-                        .filter {
-                            it.locale.language == "hi" &&
-                                it.locale.country == "IN"
-                        }
-                        .firstOrNull { !it.isNetworkConnectionRequired }
-                        ?: availableVoices.firstOrNull {
-                            it.locale.language == "hi" &&
-                                it.locale.country == "IN"
-                        }
-
                     val initialLanguage = tts?.setLanguage(Locale.UK)
 
                     if (
@@ -170,6 +142,11 @@ class WakeWordService : Service() {
 
                     if (waiting != null) {
                         speakNow(waiting)
+                        val action = pendingAfterSpeech
+                        pendingAfterSpeech = null
+                        if (action != null) {
+                            pendingAfterSpeech = action
+                        }
                     } else if (active) {
                         startRecognition()
                     }
@@ -518,7 +495,6 @@ class WakeWordService : Service() {
         }.start()
     }
 
-    // Detect app-opening commands before sending anything to Gemini.
     private fun isKnownAppCommand(command: String): Boolean {
         val apps = listOf(
             "youtube",
@@ -596,7 +572,6 @@ class WakeWordService : Service() {
     private fun processCommand(command: String) {
         if (processing || !active) return
 
-        // Handle app commands locally, without calling Gemini.
         if (isAppLaunchCommand(command)) {
             launchRequestedApp(command)
             return
@@ -741,38 +716,30 @@ class WakeWordService : Service() {
 
         val engine = tts ?: return
 
-        // Devanagari replies use Hindi. Other replies prefer British English.
-        val containsHindiScript = text.any { it in '\u0900'..'\u097F' }
+        val containsHindiScript = text.any {
+            it in '\u0900'..'\u097F'
+        }
 
         if (containsHindiScript) {
-            val selectedHindiVoice = hindiVoice
-            if (selectedHindiVoice != null) {
-                engine.voice = selectedHindiVoice
-            } else {
-                val languageResult = engine.setLanguage(Locale("hi", "IN"))
-                if (
-                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    engine.setLanguage(Locale("en", "IN"))
-                }
+            val result = engine.setLanguage(Locale("hi", "IN"))
+
+            if (
+                result == TextToSpeech.LANG_MISSING_DATA ||
+                result == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setLanguage(Locale("en", "IN"))
             }
         } else {
-            val selectedBritishVoice = britishVoice
-            if (selectedBritishVoice != null) {
-                engine.voice = selectedBritishVoice
-            } else {
-                val languageResult = engine.setLanguage(Locale.UK)
-                if (
-                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    engine.setLanguage(Locale("en", "IN"))
-                }
+            val result = engine.setLanguage(Locale.UK)
+
+            if (
+                result == TextToSpeech.LANG_MISSING_DATA ||
+                result == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setLanguage(Locale("en", "IN"))
             }
         }
 
-        // Slightly slower and lower pitch for a calmer JARVIS-style delivery.
         engine.setSpeechRate(0.94f)
         engine.setPitch(0.92f)
 
