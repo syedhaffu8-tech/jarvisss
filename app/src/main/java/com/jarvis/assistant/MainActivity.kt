@@ -37,6 +37,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     companion object {
         private const val MIC_PERMISSION = 100
         private const val NOTIFICATION_PERMISSION = 101
+        private const val AUDIO_FILES_PERMISSION = 102
     }
 
     private var tts: TextToSpeech? = null
@@ -354,7 +355,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
-        launchWakeWordService()
+        requestAudioFilesPermission()
+    }
+
+    private fun requestAudioFilesPermission() {
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+
+        if (
+            checkSelfPermission(permission) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(permission),
+                AUDIO_FILES_PERMISSION
+            )
+        } else {
+            launchWakeWordService()
+        }
     }
 
     private fun launchWakeWordService() {
@@ -414,6 +435,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             NOTIFICATION_PERMISSION -> {
                 launchWakeWordService()
+            }
+
+            AUDIO_FILES_PERMISSION -> {
+                if (
+                    grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+                ) {
+                    launchWakeWordService()
+                } else {
+                    status.text = "MUSIC FILE ACCESS DENIED"
+                    resultText.text =
+                        "JARVIS can work, but music file access is required to play saved songs."
+                }
             }
         }
     }
@@ -904,7 +938,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ).toInt()
     }
 
-    // BACK BUTTON: keep JARVIS service running in background
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         moveTaskToBack(true)
