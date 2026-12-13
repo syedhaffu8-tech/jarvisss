@@ -12,10 +12,8 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
@@ -36,6 +34,11 @@ import kotlin.math.sin
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
+    companion object {
+        private const val MIC_PERMISSION = 100
+        private const val SERVICE_PERMISSION = 101
+    }
+
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
     private lateinit var memory: MemoryManager
@@ -43,9 +46,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var status: TextView
     private lateinit var resultText: TextView
     private lateinit var orb: JarvisOrb
+    private lateinit var startButton: Button
 
     private var hindiMode = true
     private var ttsReady = false
+    private var enrollmentInProgress = false
 
     private val workerUrl =
         "https://jarvis.syedhaffu8.workers.dev/"
@@ -57,21 +62,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
 
         memory = MemoryManager(this)
+        hindiMode = memory.get("language_mode") != "en"
 
         window.statusBarColor = Color.rgb(3, 10, 25)
         window.navigationBarColor = Color.rgb(3, 10, 25)
 
         tts = TextToSpeech(this, this)
-        createInterface()
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                100
-            )
-        }
+        createInterface()
 
         if (SpeechRecognizer.isRecognitionAvailable(this)) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this)
@@ -80,32 +78,112 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             status.text = "Speech recognition unavailable"
         }
 
-        handleWakeIntent(intent)
+        checkEnrollment()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleWakeIntent(intent)
-    }
+    private fun checkEnrollment() {
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            status.text = "MICROPHONE PERMISSION REQUIRED"
+            resultText.text =
+                "Allow microphone access to set up your voice profile."
 
-    private fun handleWakeIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("WAKE_DETECTED", false) == true) {
-            intent.removeExtra("WAKE_DETECTED")
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED
-                ) {
-                    listen()
-                } else {
-                    requestPermissions(
-                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                        100
-                    )
-                }
-            }, 700)
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                MIC_PERMISSION
+            )
+            return
         }
+
+        Thread {
+            try {
+                val authenticator = VoiceAuthenticator(this)
+
+                val enrolled = try {
+                    authenticator.hasEnrollment()
+                } finally {
+                    authenticator.close()
+                }
+
+                runOnUiThread {
+                    if (enrolled) {
+                        status.text = "VOICE PROFILE FOUND"
+                        resultText.text =
+                            "Your voice profile is saved on this phone."
+                    } else {
+                        beginEnrollment()
+                    }
+                }
+
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "VOICE SETUP ERROR"
+                    resultText.text =
+                        "Voice model could not be loaded: ${e.message}"
+                }
+            }
+        }.start()
+    }
+
+    private fun beginEnrollment() {
+        if (enrollmentInProgress) return
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                MIC_PERMISSION
+            )
+            return
+        }
+
+        enrollmentInProgress = true
+        startButton.isEnabled = false
+
+        status.text = "FIRST-TIME VOICE ENROLLMENT"
+        resultText.text =
+            "Please speak naturally for 10 seconds.\n\n" +
+            "Use your normal speaking voice and avoid background noise."
+
+        Thread {
+            var errorMessage: String? = null
+
+            try {
+                val authenticator = VoiceAuthenticator(this)
+
+                try {
+                    if (!authenticator.hasEnrollment()) {
+                        authenticator.enrollFromMicrophone()
+                    }
+                } finally {
+                    authenticator.close()
+                }
+
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Unknown enrollment error"
+            }
+
+            runOnUiThread {
+                enrollmentInProgress = false
+                startButton.isEnabled = true
+
+                if (errorMessage == null) {
+                    status.text = "VOICE PROFILE SAVED"
+                    resultText.text =
+                        "Your first voice profile has been saved on this phone."
+                    speak("Voice enrollment completed, sir.")
+                } else {
+                    status.text = "VOICE ENROLLMENT FAILED"
+                    resultText.text =
+                        "Could not save your voice profile.\n$errorMessage\n\n" +
+                        "Close and reopen Jarvis to try again."
+                }
+            }
+        }.start()
     }
 
     private fun createInterface() {
@@ -123,7 +201,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "J.A.R.V.I.S"
             textSize = 32f
             setTextColor(Color.rgb(0, 220, 255))
-            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
+            typeface = Typeface.create(
+                "sans-serif-light",
+                Typeface.BOLD
+            )
             gravity = Gravity.CENTER
         }
 
@@ -136,7 +217,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         status = TextView(this).apply {
-            text = "SYSTEM ONLINE"
+            text = "SYSTEM STARTING"
             textSize = 14f
             setTextColor(Color.rgb(0, 220, 255))
             gravity = Gravity.CENTER
@@ -184,11 +265,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER
         }
 
-        val startButton = makeButton("START JARVIS")
+        startButton = makeButton("START JARVIS")
         val stopButton = makeButton("STOP JARVIS")
 
         startButton.setOnClickListener {
-            startWakeWordService()
+            status.text = "BACKGROUND VERIFICATION PENDING"
+            resultText.text =
+                "Background voice verification is being integrated. " +
+                "Please wait for the next update."
         }
 
         stopButton.setOnClickListener {
@@ -234,61 +318,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.rgb(0, 220, 255))
             setBackgroundColor(Color.rgb(10, 35, 65))
 
-            val params = LinearLayout.LayoutParams(0, dp(55), 1f)
+            val params = LinearLayout.LayoutParams(
+                0,
+                dp(55),
+                1f
+            )
             params.setMargins(dp(5), dp(8), dp(5), dp(8))
             layoutParams = params
         }
     }
 
-    private fun startWakeWordService() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            val permissions = mutableListOf(
-                Manifest.permission.RECORD_AUDIO
-            )
-
-            if (Build.VERSION.SDK_INT >= 33) {
-                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-
-            requestPermissions(
-                permissions.toTypedArray(),
-                101
-            )
-            return
-        }
-
-        try {
-            val serviceIntent = Intent(
-                this,
-                WakeWordService::class.java
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
-            }
-
-            status.text = "JARVIS BACKGROUND LISTENING"
-            resultText.text =
-                "Listening for Hey Jarvis. Keep the service active."
-
-        } catch (e: Exception) {
-            status.text = "SERVICE START ERROR"
-            resultText.text =
-                "Could not start background listening. Check permissions."
-        }
-    }
-
     private fun stopWakeWordService() {
-        val serviceIntent = Intent(
-            this,
-            WakeWordService::class.java
+        stopService(
+            Intent(this, WakeWordService::class.java)
         )
-
-        stopService(serviceIntent)
 
         status.text = "BACKGROUND LISTENING STOPPED"
         resultText.text = "Jarvis is no longer listening in the background."
@@ -305,85 +348,95 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             grantResults
         )
 
-        if (requestCode == 101) {
-            val audioGranted =
+        if (requestCode == MIC_PERMISSION) {
+            if (
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-
-            if (audioGranted) {
-                startWakeWordService()
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                checkEnrollment()
             } else {
-                status.text = "MICROPHONE PERMISSION REQUIRED"
+                status.text = "MICROPHONE PERMISSION DENIED"
+                resultText.text =
+                    "Microphone permission is required for voice enrollment."
             }
         }
 
-        if (requestCode == 100) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                == PackageManager.PERMISSION_GRANTED
-            ) {
-                status.text = "MICROPHONE READY"
-            } else {
-                status.text = "MICROPHONE PERMISSION DENIED"
-            }
+        if (requestCode == SERVICE_PERMISSION) {
+            status.text = "BACKGROUND SERVICE NOT STARTED"
         }
     }
 
     private fun setupRecognizer() {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
+        recognizer?.setRecognitionListener(
+            object : RecognitionListener {
 
-            override fun onReadyForSpeech(params: Bundle?) {
-                status.text = "LISTENING..."
-                orb.active = true
-            }
-
-            override fun onBeginningOfSpeech() {
-                status.text = "HEARING YOUR VOICE"
-            }
-
-            override fun onRmsChanged(rmsdB: Float) {
-                orb.level = rmsdB
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) {}
-
-            override fun onEndOfSpeech() {
-                status.text = "PROCESSING..."
-                orb.active = false
-            }
-
-            override fun onError(error: Int) {
-                orb.active = false
-                status.text = "READY"
-                resultText.text = "I couldn't hear that. Please try again."
-            }
-
-            override fun onResults(results: Bundle?) {
-                orb.active = false
-
-                val matches = results?.getStringArrayList(
-                    SpeechRecognizer.RESULTS_RECOGNITION
-                )
-
-                val command = matches?.firstOrNull()
-
-                if (!command.isNullOrBlank()) {
-                    resultText.text = "You said:\n$command"
-                    handleCommand(command.trim())
-                } else {
-                    status.text = "READY"
+                override fun onReadyForSpeech(params: Bundle?) {
+                    status.text = "LISTENING..."
+                    orb.active = true
                 }
-            }
 
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+                override fun onBeginningOfSpeech() {
+                    status.text = "HEARING YOUR VOICE"
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    orb.level = rmsdB
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    status.text = "PROCESSING..."
+                    orb.active = false
+                }
+
+                override fun onError(error: Int) {
+                    orb.active = false
+                    status.text = "READY"
+                    resultText.text =
+                        "I couldn't hear that. Please try again."
+                }
+
+                override fun onResults(results: Bundle?) {
+                    orb.active = false
+
+                    val matches = results?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )
+
+                    val command = matches?.firstOrNull()
+
+                    if (!command.isNullOrBlank()) {
+                        resultText.text = "You said:\n$command"
+                        handleCommand(command.trim())
+                    } else {
+                        status.text = "READY"
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {}
+
+                override fun onEvent(
+                    eventType: Int,
+                    params: Bundle?
+                ) {}
+            }
+        )
     }
 
     private fun updateLanguage() {
-        val locale = if (hindiMode) Locale("hi", "IN")
-        else Locale("en", "IN")
+        val locale = if (hindiMode) {
+            Locale("hi", "IN")
+        } else {
+            Locale("en", "IN")
+        }
 
         tts?.language = locale
+
+        memory.save(
+            "language_mode",
+            if (hindiMode) "hi" else "en"
+        )
 
         status.text = if (hindiMode) {
             "HINDI MODE ACTIVE"
@@ -416,12 +469,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun listen() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
+        if (enrollmentInProgress) {
+            status.text = "VOICE ENROLLMENT IN PROGRESS"
+            return
+        }
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(
                 arrayOf(Manifest.permission.RECORD_AUDIO),
-                100
+                MIC_PERMISSION
             )
             return
         }
@@ -449,8 +508,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 )
                 putExtra(
                     RecognizerIntent.EXTRA_PROMPT,
-                    if (hindiMode) "Jarvis sun raha hai..."
-                    else "Jarvis is listening..."
+                    if (hindiMode) {
+                        "Jarvis sun raha hai..."
+                    } else {
+                        "Jarvis is listening..."
+                    }
                 )
             }
 
@@ -471,25 +533,46 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             name != null -> {
                 memory.save("user_name", name)
                 speak(
-                    if (hindiMode) "Theek hai sir, main aapka naam $name yaad rakhunga."
-                    else "Okay sir, I will remember your name as $name."
+                    if (hindiMode) {
+                        "Theek hai sir, main aapka naam $name yaad rakhunga."
+                    } else {
+                        "Okay sir, I will remember your name as $name."
+                    }
                 )
             }
 
-            has(lower, "what is my name", "mera naam kya hai", "do you know my name") -> {
+            has(
+                lower,
+                "what is my name",
+                "mera naam kya hai",
+                "do you know my name"
+            ) -> {
                 val savedName = memory.get("user_name")
 
                 speak(
-                    if (savedName != null) "Aapka naam $savedName hai."
-                    else "Aapne abhi tak apna naam nahi bataya."
+                    if (savedName != null) {
+                        "Aapka naam $savedName hai."
+                    } else {
+                        "Aapne abhi tak apna naam nahi bataya."
+                    }
                 )
             }
 
-            has(lower, "hello", "hi", "hey", "namaste", "salaam") -> {
+            has(
+                lower,
+                "hello",
+                "hi",
+                "hey",
+                "namaste",
+                "salaam"
+            ) -> {
                 val savedName = memory.get("user_name")
                 speak(
-                    if (hindiMode) "Hello ${savedName ?: "sir"}! Main aapki kya madad kar sakta hoon?"
-                    else "Hello ${savedName ?: "sir"}! How can I help you?"
+                    if (hindiMode) {
+                        "Hello ${savedName ?: "sir"}! Main aapki kya madad kar sakta hoon?"
+                    } else {
+                        "Hello ${savedName ?: "sir"}! How can I help you?"
+                    }
                 )
             }
 
@@ -544,7 +627,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             try {
                 val history = JSONArray()
-                val lines = memory.getConversation().lines().takeLast(20)
+                val lines = memory.getConversation()
+                    .lines()
+                    .takeLast(20)
 
                 for (line in lines) {
                     when {
@@ -552,7 +637,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             history.put(
                                 JSONObject()
                                     .put("role", "user")
-                                    .put("text", line.removePrefix("You: "))
+                                    .put(
+                                        "text",
+                                        line.removePrefix("You: ")
+                                    )
                             )
                         }
 
@@ -560,7 +648,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             history.put(
                                 JSONObject()
                                     .put("role", "model")
-                                    .put("text", line.removePrefix("Jarvis: "))
+                                    .put(
+                                        "text",
+                                        line.removePrefix("Jarvis: ")
+                                    )
                             )
                         }
                     }
@@ -570,8 +661,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     .put("message", message)
                     .put("history", history)
 
-                connection = URL(workerUrl).openConnection()
-                    as HttpURLConnection
+                connection = URL(workerUrl)
+                    .openConnection() as HttpURLConnection
 
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 20000
@@ -605,7 +696,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
                 if (code !in 200..299) {
                     throw Exception(
-                        json.optString("error", "Gemini request failed")
+                        json.optString(
+                            "error",
+                            "Gemini request failed"
+                        )
                     )
                 }
 
@@ -670,11 +764,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return null
     }
 
-    private fun has(command: String, vararg words: String): Boolean {
+    private fun has(
+        command: String,
+        vararg words: String
+    ): Boolean {
         return words.any { command.contains(it) }
     }
 
-    private fun openApp(packageName: String, appName: String) {
+    private fun openApp(
+        packageName: String,
+        appName: String
+    ) {
         val launchIntent =
             packageManager.getLaunchIntentForPackage(packageName)
 
@@ -718,7 +818,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun openWeb(url: String) {
         try {
             startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(url)
+                )
             )
         } catch (e: Exception) {
             speak("Unable to open the website.")
@@ -758,9 +861,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        recognizer?.cancel()
         recognizer?.destroy()
+        recognizer = null
+
         tts?.stop()
         tts?.shutdown()
+        tts = null
+
         super.onDestroy()
     }
 }
@@ -802,9 +910,11 @@ class JarvisOrb(context: android.content.Context) : View(context) {
         for (i in 0 until 48) {
             val angle = Math.toRadians(i * 7.5)
             val inner = radius * 1.2f
-            val outer =
-                if (i % 4 == 0) radius * 1.38f
-                else radius * 1.28f
+            val outer = if (i % 4 == 0) {
+                radius * 1.38f
+            } else {
+                radius * 1.28f
+            }
 
             canvas.drawLine(
                 cx + cos(angle).toFloat() * inner,
