@@ -17,6 +17,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.widget.Toast
+import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -30,6 +32,8 @@ class WakeWordService : Service() {
 
         // Temporary threshold. Device testing is required.
         private const val VOICE_MATCH_THRESHOLD = 0.45f
+
+        private const val TAG = "WakeWordService"
     }
 
     private enum class Mode {
@@ -40,7 +44,6 @@ class WakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private lateinit var memory: MemoryManager
-
     private val handler = Handler(Looper.getMainLooper())
 
     private var active = false
@@ -88,15 +91,20 @@ class WakeWordService : Service() {
 
                     tts?.setOnUtteranceProgressListener(
                         object : UtteranceProgressListener() {
+
                             override fun onStart(id: String?) {}
 
                             override fun onDone(id: String?) {
-                                handler.post { finishSpeech() }
+                                handler.post {
+                                    finishSpeech()
+                                }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(id: String?) {
-                                handler.post { finishSpeech() }
+                                handler.post {
+                                    finishSpeech()
+                                }
                             }
                         }
                     )
@@ -121,7 +129,8 @@ class WakeWordService : Service() {
     ): Int {
 
         try {
-            val notification = createNotification("Starting JARVIS")
+            val notification =
+                createNotification("Starting JARVIS")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -130,9 +139,26 @@ class WakeWordService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 )
             } else {
-                startForeground(NOTIFICATION_ID, notification)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification
+                )
             }
-        } catch (_: Exception) {
+
+        } catch (e: Exception) {
+
+            Log.e(
+                TAG,
+                "Foreground service failed",
+                e
+            )
+
+            Toast.makeText(
+                this,
+                "JARVIS service error: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+
             stopSelf()
             return START_NOT_STICKY
         }
@@ -140,6 +166,14 @@ class WakeWordService : Service() {
         if (active) return START_NOT_STICKY
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Log.e(TAG, "Speech recognition is unavailable")
+
+            Toast.makeText(
+                this,
+                "Speech recognition is unavailable",
+                Toast.LENGTH_LONG
+            ).show()
+
             stopSelf()
             return START_NOT_STICKY
         }
@@ -148,7 +182,9 @@ class WakeWordService : Service() {
         mode = Mode.WAKE
 
         recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+
+        recognizer =
+            SpeechRecognizer.createSpeechRecognizer(this)
 
         recognizer?.setRecognitionListener(
             object : RecognitionListener {
@@ -169,29 +205,43 @@ class WakeWordService : Service() {
 
                 override fun onError(error: Int) {
                     isListening = false
-                    if (active && !processing) scheduleRestart()
+
+                    Log.w(
+                        TAG,
+                        "Speech recognition error: $error"
+                    )
+
+                    if (active && !processing) {
+                        scheduleRestart()
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
                     isListening = false
 
-                    val matches = results?.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    )
+                    val matches =
+                        results?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION
+                        )
 
-                    val spokenText = matches?.firstOrNull()?.trim()
+                    val spokenText =
+                        matches?.firstOrNull()?.trim()
 
                     if (mode == Mode.WAKE) {
+
                         if (checkWakeWord(results)) {
                             onWakeDetected()
                         } else {
                             scheduleRestart()
                         }
+
                     } else {
+
                         if (!spokenText.isNullOrBlank()) {
                             processCommand(spokenText)
                         } else {
                             mode = Mode.WAKE
+
                             speakAndResume(
                                 "I didn't catch that. Please try again."
                             )
@@ -199,7 +249,9 @@ class WakeWordService : Service() {
                     }
                 }
 
-                override fun onPartialResults(partialResults: Bundle?) {
+                override fun onPartialResults(
+                    partialResults: Bundle?
+                ) {
                     if (
                         mode == Mode.WAKE &&
                         checkWakeWord(partialResults)
@@ -215,13 +267,22 @@ class WakeWordService : Service() {
             }
         )
 
-        if (ttsReady) startRecognition()
+        if (ttsReady) {
+            startRecognition()
+        }
 
         return START_NOT_STICKY
     }
 
     private fun startRecognition() {
-        if (!active || isListening || processing || !ttsReady) return
+        if (
+            !active ||
+            isListening ||
+            processing ||
+            !ttsReady
+        ) {
+            return
+        }
 
         if (mode == Mode.WAKE) {
             wakeTriggered = false
@@ -230,30 +291,47 @@ class WakeWordService : Service() {
             updateNotification("Listening for your command")
         }
 
-        val language = if (mode == Mode.WAKE) {
-            "en-IN"
-        } else if (memory.get("language_mode") == "en") {
-            "en-IN"
-        } else {
-            "hi-IN"
-        }
+        val language =
+            if (mode == Mode.WAKE) {
+                "en-IN"
+            } else if (memory.get("language_mode") == "en") {
+                "en-IN"
+            } else {
+                "hi-IN"
+            }
 
         val speechIntent = Intent(
             RecognizerIntent.ACTION_RECOGNIZE_SPEECH
         ).apply {
+
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                language
+            )
+
+            putExtra(
+                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                true
+            )
+
+            putExtra(
+                RecognizerIntent.EXTRA_MAX_RESULTS,
+                5
+            )
         }
 
         try {
             isListening = true
             recognizer?.startListening(speechIntent)
-        } catch (_: Exception) {
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start speech recognition", e)
+
             isListening = false
             scheduleRestart()
         }
@@ -262,9 +340,10 @@ class WakeWordService : Service() {
     private fun checkWakeWord(results: Bundle?): Boolean {
         if (wakeTriggered) return false
 
-        val matches = results?.getStringArrayList(
-            SpeechRecognizer.RESULTS_RECOGNITION
-        ) ?: return false
+        val matches =
+            results?.getStringArrayList(
+                SpeechRecognizer.RESULTS_RECOGNITION
+            ) ?: return false
 
         val wakeWords = listOf(
             "hey jarvis",
@@ -298,7 +377,9 @@ class WakeWordService : Service() {
 
         updateNotification("Checking your voice")
 
-        speakText("Yes sir. Please speak normally.") {
+        speakText(
+            "Yes sir. Please speak normally."
+        ) {
             verifyVoice()
         }
     }
@@ -307,11 +388,13 @@ class WakeWordService : Service() {
         if (!active) return
 
         Thread {
+
             var score: Float? = null
             var errorMessage: String? = null
 
             try {
-                val authenticator = VoiceAuthenticator(this)
+                val authenticator =
+                    VoiceAuthenticator(this)
 
                 try {
                     if (!authenticator.hasEnrollment()) {
@@ -320,17 +403,20 @@ class WakeWordService : Service() {
                         )
                     }
 
-                    score = authenticator.verifyFromMicrophone()
+                    score =
+                        authenticator.verifyFromMicrophone()
 
                 } finally {
                     authenticator.close()
                 }
 
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Voice check failed"
+                errorMessage =
+                    e.message ?: "Voice check failed"
             }
 
             handler.post {
+
                 if (!active) return@post
 
                 if (score == null) {
@@ -342,6 +428,7 @@ class WakeWordService : Service() {
                     speakAndResume(
                         errorMessage ?: "Voice verification failed."
                     )
+
                     return@post
                 }
 
@@ -349,20 +436,28 @@ class WakeWordService : Service() {
 
                 memory.save(
                     "last_voice_similarity",
-                    String.format(Locale.US, "%.4f", similarity)
+                    String.format(
+                        Locale.US,
+                        "%.4f",
+                        similarity
+                    )
                 )
 
                 if (similarity >= VOICE_MATCH_THRESHOLD) {
+
                     processing = false
                     mode = Mode.COMMAND
 
                     updateNotification("Voice matched")
 
-                    speakText("Voice matched. How can I help you, sir?") {
+                    speakText(
+                        "Voice matched. How can I help you, sir?"
+                    ) {
                         startRecognition()
                     }
 
                 } else {
+
                     processing = false
                     mode = Mode.WAKE
 
@@ -373,6 +468,7 @@ class WakeWordService : Service() {
                     )
                 }
             }
+
         }.start()
     }
 
@@ -380,22 +476,26 @@ class WakeWordService : Service() {
         if (processing || !active) return
 
         processing = true
+
         updateNotification("JARVIS is thinking")
 
-        val oldHistory = memory.getConversation()
-            .lines()
-            .takeLast(20)
-            .joinToString("\n")
+        val oldHistory =
+            memory.getConversation()
+                .lines()
+                .takeLast(20)
+                .joinToString("\n")
 
         memory.saveConversation("You: $command")
 
         Thread {
+
             var answer = ""
             var connection: HttpURLConnection? = null
 
             try {
-                connection = URL(workerUrl)
-                    .openConnection() as HttpURLConnection
+                connection =
+                    URL(workerUrl).openConnection()
+                        as HttpURLConnection
 
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 15000
@@ -413,20 +513,26 @@ class WakeWordService : Service() {
                 }
 
                 connection.outputStream.use {
-                    it.write(body.toString().toByteArray(Charsets.UTF_8))
+                    it.write(
+                        body.toString()
+                            .toByteArray(Charsets.UTF_8)
+                    )
                 }
 
-                val responseCode = connection.responseCode
+                val responseCode =
+                    connection.responseCode
 
-                val stream = if (responseCode in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
+                val stream =
+                    if (responseCode in 200..299) {
+                        connection.inputStream
+                    } else {
+                        connection.errorStream
+                    }
 
-                val response = stream.bufferedReader().use {
-                    it.readText()
-                }
+                val response =
+                    stream.bufferedReader().use {
+                        it.readText()
+                    }
 
                 if (responseCode !in 200..299) {
                     throw Exception("AI server error")
@@ -437,14 +543,19 @@ class WakeWordService : Service() {
                     "Sorry sir, I could not understand."
                 )
 
-            } catch (_: Exception) {
-                answer = "Sorry sir, I am having trouble connecting."
+            } catch (e: Exception) {
+                Log.e(TAG, "AI request failed", e)
+
+                answer =
+                    "Sorry sir, I am having trouble connecting."
+
             } finally {
                 connection?.disconnect()
             }
 
             if (answer.isBlank()) {
-                answer = "Sorry sir, I could not understand."
+                answer =
+                    "Sorry sir, I could not understand."
             }
 
             memory.saveConversation("Jarvis: $answer")
@@ -456,6 +567,7 @@ class WakeWordService : Service() {
                     speakAndResume(answer)
                 }
             }
+
         }.start()
     }
 
@@ -467,7 +579,10 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun speakText(text: String, after: () -> Unit) {
+    private fun speakText(
+        text: String,
+        after: () -> Unit
+    ) {
         if (!ttsReady) {
             pendingSpeech = text
             pendingAfterSpeech = after
@@ -488,7 +603,9 @@ class WakeWordService : Service() {
             "JARVIS_${System.currentTimeMillis()}"
         )
 
-        if (result == TextToSpeech.ERROR) finishSpeech()
+        if (result == TextToSpeech.ERROR) {
+            finishSpeech()
+        }
     }
 
     private fun finishSpeech() {
@@ -501,11 +618,16 @@ class WakeWordService : Service() {
         if (!active || processing) return
 
         handler.removeCallbacks(restartRunnable)
-        handler.postDelayed(restartRunnable, 1200)
+
+        handler.postDelayed(
+            restartRunnable,
+            1200
+        )
     }
 
     private fun updateNotification(message: String) {
-        val manager = getSystemService(NotificationManager::class.java)
+        val manager =
+            getSystemService(NotificationManager::class.java)
 
         manager.notify(
             NOTIFICATION_ID,
@@ -513,7 +635,10 @@ class WakeWordService : Service() {
         )
     }
 
-    private fun createNotification(text: String): Notification {
+    private fun createNotification(
+        text: String
+    ): Notification {
+
         val builder =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(this, CHANNEL_ID)
@@ -524,13 +649,16 @@ class WakeWordService : Service() {
         return builder
             .setContentTitle("JARVIS is active")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(
+                android.R.drawable.ic_btn_speak_now
+            )
             .setOngoing(true)
             .build()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "JARVIS Wake Word",
