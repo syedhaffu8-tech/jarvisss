@@ -413,9 +413,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             NOTIFICATION_PERMISSION -> {
-                // Start service even if notification permission
-                // was denied. Android may hide its notification
-                // from the notification drawer.
                 launchWakeWordService()
             }
         }
@@ -649,27 +646,60 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 speak("Today's date is $date")
             }
 
-            has(lower, "youtube") ->
-                openApp("com.google.android.youtube", "YouTube")
-
-            has(lower, "whatsapp") ->
-                openApp("com.whatsapp", "WhatsApp")
-
-            has(lower, "instagram") ->
-                openApp("com.instagram.android", "Instagram")
-
-            has(lower, "facebook") ->
-                openApp("com.facebook.katana", "Facebook")
+            isKnownAppCommand(lower) -> {
+                launchRequestedApp(command)
+            }
 
             has(lower, "camera") -> openCamera()
 
-            has(lower, "google", "search", "internet") ->
+            has(lower, "google", "search", "internet") -> {
                 openGoogleSearch(command)
+            }
 
-            has(lower, "open", "khol", "kholo", "chalao", "start") ->
-                openInstalledApp(lower)
+            has(
+                lower,
+                "open",
+                "launch",
+                "khol",
+                "kholo",
+                "chalao",
+                "start"
+            ) -> {
+                launchRequestedApp(command)
+            }
 
             else -> askGemini(command)
+        }
+    }
+
+    private fun isKnownAppCommand(command: String): Boolean {
+        return has(
+            command,
+            "youtube",
+            "whatsapp",
+            "instagram",
+            "facebook",
+            "bgmi",
+            "pubg",
+            "battlegrounds",
+            "chrome",
+            "gmail",
+            "google maps",
+            "maps",
+            "play store",
+            "free fire"
+        )
+    }
+
+    private fun launchRequestedApp(command: String) {
+        val opened = AppLauncher.launch(this, command)
+
+        if (opened != null) {
+            speak("Opening $opened, sir.")
+        } else {
+            speak(
+                "Sorry sir, I could not find or open that app."
+            )
         }
     }
 
@@ -826,21 +856,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         return words.any { command.contains(it) }
     }
 
-    private fun openApp(
-        packageName: String,
-        appName: String
-    ) {
-        val launchIntent =
-            packageManager.getLaunchIntentForPackage(packageName)
-
-        if (launchIntent != null) {
-            speak("Opening $appName")
-            startActivity(launchIntent)
-        } else {
-            speak("$appName is not installed.")
-        }
-    }
-
     private fun openCamera() {
         try {
             startActivity(
@@ -881,32 +896,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             speak("Unable to open the website.")
         }
-    }
-
-    private fun openInstalledApp(command: String) {
-        val apps = packageManager.getInstalledApplications(
-            PackageManager.GET_META_DATA
-        )
-
-        for (app in apps) {
-            val label =
-                packageManager.getApplicationLabel(app).toString()
-
-            if (command.contains(label.lowercase(Locale.ROOT))) {
-                val launchIntent =
-                    packageManager.getLaunchIntentForPackage(
-                        app.packageName
-                    )
-
-                if (launchIntent != null) {
-                    speak("Opening $label")
-                    startActivity(launchIntent)
-                    return
-                }
-            }
-        }
-
-        speak("I could not find that app.")
     }
 
     private fun dp(value: Int): Int {
