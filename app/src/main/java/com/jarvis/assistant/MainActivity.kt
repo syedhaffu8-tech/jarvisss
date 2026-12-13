@@ -36,7 +36,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val MIC_PERMISSION = 100
-        private const val SERVICE_PERMISSION = 101
     }
 
     private var tts: TextToSpeech? = null
@@ -269,10 +268,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val stopButton = makeButton("STOP JARVIS")
 
         startButton.setOnClickListener {
-            status.text = "BACKGROUND VERIFICATION PENDING"
-            resultText.text =
-                "Background voice verification is being integrated. " +
-                "Please wait for the next update."
+            if (enrollmentInProgress) {
+                status.text = "VOICE ENROLLMENT IN PROGRESS"
+                return@setOnClickListener
+            }
+
+            startWakeWordService()
         }
 
         stopButton.setOnClickListener {
@@ -328,13 +329,51 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun startWakeWordService() {
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                MIC_PERMISSION
+            )
+            return
+        }
+
+        try {
+            val intent = Intent(this, WakeWordService::class.java)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+
+            status.text = "JARVIS BACKGROUND STARTING"
+            resultText.text =
+                "Background voice service is starting, sir."
+
+        } catch (e: SecurityException) {
+            status.text = "SERVICE PERMISSION ERROR"
+            resultText.text =
+                e.message ?: "Android did not allow the microphone service."
+
+        } catch (e: Exception) {
+            status.text = "SERVICE START FAILED"
+            resultText.text =
+                e.message ?: "Unable to start Jarvis service."
+        }
+    }
+
     private fun stopWakeWordService() {
         stopService(
             Intent(this, WakeWordService::class.java)
         )
 
         status.text = "BACKGROUND LISTENING STOPPED"
-        resultText.text = "Jarvis is no longer listening in the background."
+        resultText.text =
+            "Jarvis is no longer listening in the background."
     }
 
     override fun onRequestPermissionsResult(
@@ -359,10 +398,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 resultText.text =
                     "Microphone permission is required for voice enrollment."
             }
-        }
-
-        if (requestCode == SERVICE_PERMISSION) {
-            status.text = "BACKGROUND SERVICE NOT STARTED"
         }
     }
 
