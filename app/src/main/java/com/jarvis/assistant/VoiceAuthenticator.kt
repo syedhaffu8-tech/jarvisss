@@ -2,9 +2,9 @@
 package com.jarvis.assistant
 
 import android.content.Context
-import com.microsoft.onnxruntime.OnnxTensor
-import com.microsoft.onnxruntime.OrtEnvironment
-import com.microsoft.onnxruntime.OrtSession
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 import org.jtransforms.fft.DoubleFFT_1D
 import java.io.File
 import java.nio.ByteBuffer
@@ -31,15 +31,13 @@ class VoiceAuthenticator(context: Context) {
 
     private val appContext = context.applicationContext
     private val environment = OrtEnvironment.getEnvironment()
+
     private val preferences = appContext.getSharedPreferences(
         PREFS,
         Context.MODE_PRIVATE
     )
 
-    private val modelFile = copyAsset(
-        "voice/ecapa-speaker-v1.onnx"
-    )
-
+    private val modelFile = copyAsset("voice/ecapa-speaker-v1.onnx")
     private val filterbank = loadFilterbank()
 
     private val session: OrtSession = environment.createSession(
@@ -50,7 +48,11 @@ class VoiceAuthenticator(context: Context) {
     private val fft = DoubleFFT_1D(FFT_SIZE.toLong())
 
     private fun copyAsset(name: String): File {
-        val output = File(appContext.filesDir, name.substringAfterLast("/"))
+        val output = File(
+            appContext.filesDir,
+            name.substringAfterLast("/")
+        )
+
         if (!output.exists() || output.length() == 0L) {
             appContext.assets.open(name).use { input ->
                 output.outputStream().use { target ->
@@ -58,6 +60,7 @@ class VoiceAuthenticator(context: Context) {
                 }
             }
         }
+
         return output
     }
 
@@ -91,10 +94,16 @@ class VoiceAuthenticator(context: Context) {
         val padded = FloatArray(audio.size + FFT_SIZE)
 
         System.arraycopy(
-            audio, 0, padded, FFT_SIZE / 2, audio.size
+            audio,
+            0,
+            padded,
+            FFT_SIZE / 2,
+            audio.size
         )
 
-        val frameCount = (padded.size - FFT_SIZE) / HOP_SIZE + 1
+        val frameCount =
+            (padded.size - FFT_SIZE) / HOP_SIZE + 1
+
         val rawFeatures = Array(frameCount) {
             FloatArray(MEL_BINS)
         }
@@ -127,7 +136,9 @@ class VoiceAuthenticator(context: Context) {
                 var energy = 0.0
 
                 for (bin in 0 until FREQ_BINS) {
-                    val weight = filterbank[mel * FREQ_BINS + bin]
+                    val weight =
+                        filterbank[mel * FREQ_BINS + bin]
+
                     energy += power[bin] * weight
                 }
 
@@ -145,7 +156,6 @@ class VoiceAuthenticator(context: Context) {
         }
 
         val floor = maximum - 80f
-
         val features = FloatArray(frameCount * MEL_BINS)
 
         for (mel in 0 until MEL_BINS) {
@@ -174,23 +184,29 @@ class VoiceAuthenticator(context: Context) {
         val featureTensor = OnnxTensor.createTensor(
             environment,
             FloatBuffer.wrap(features),
-            longArrayOf(1, frameCount.toLong(), MEL_BINS.toLong())
+            longArrayOf(
+                1L,
+                frameCount.toLong(),
+                MEL_BINS.toLong()
+            )
         )
 
         val lengthTensor = OnnxTensor.createTensor(
             environment,
             LongBuffer.wrap(longArrayOf(frameCount.toLong())),
-            longArrayOf(1)
+            longArrayOf(1L)
         )
 
         try {
-            val inputs = mapOf(
+            val inputs: Map<String, OnnxTensor> = mapOf(
                 "features" to featureTensor,
                 "feature_lens" to lengthTensor
             )
 
-            session.run(inputs).use { result ->
-                val output = result[0].value as Array<FloatArray>
+            val result = session.run(inputs)
+
+            try {
+                val output = result.get(0).value as Array<FloatArray>
 
                 require(output.isNotEmpty()) {
                     "Voice model returned no embedding"
@@ -203,6 +219,8 @@ class VoiceAuthenticator(context: Context) {
                 }
 
                 return normalize(embedding)
+            } finally {
+                result.close()
             }
         } finally {
             featureTensor.close()
@@ -211,9 +229,11 @@ class VoiceAuthenticator(context: Context) {
     }
 
     private fun normalize(values: FloatArray): FloatArray {
-        val norm = sqrt(values.sumOf {
-            it.toDouble() * it.toDouble()
-        }).toFloat()
+        val norm = sqrt(
+            values.sumOf {
+                it.toDouble() * it.toDouble()
+            }
+        ).toFloat()
 
         require(norm > 0f) {
             "Invalid voice embedding"
