@@ -30,7 +30,9 @@ class WakeWordService : Service() {
     companion object {
         const val CHANNEL_ID = "jarvis_wake_channel"
         const val NOTIFICATION_ID = 101
+
         private const val VOICE_MATCH_THRESHOLD = 0.45f
+        private const val SESSION_TIMEOUT = 2 * 60 * 1000L
         private const val TAG = "WakeWordService"
     }
 
@@ -41,7 +43,9 @@ class WakeWordService : Service() {
     private var mode = Mode.WAKE
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+
     private lateinit var memory: MemoryManager
+
     private val handler = Handler(Looper.getMainLooper())
 
     private var active = false
@@ -49,6 +53,9 @@ class WakeWordService : Service() {
     private var processing = false
     private var ttsReady = false
     private var wakeTriggered = false
+
+    // Secure session state
+    private var sessionAuthenticated = false
 
     private var pendingSpeech: String? = null
     private var pendingAfterSpeech: (() -> Unit)? = null
@@ -58,6 +65,33 @@ class WakeWordService : Service() {
 
     private val restartRunnable = Runnable {
         startRecognition()
+    }
+
+    // Expire authentication after 2 minutes of inactivity.
+    private val sessionTimeoutRunnable = Runnable {
+        sessionAuthenticated = false
+
+        Log.i(TAG, "Secure session expired")
+
+        if (active) {
+            updateNotification("Session expired. Voice verification required")
+        }
+    }
+
+    private fun refreshSessionTimeout() {
+        if (!sessionAuthenticated) return
+
+        handler.removeCallbacks(sessionTimeoutRunnable)
+
+        handler.postDelayed(
+            sessionTimeoutRunnable,
+            SESSION_TIMEOUT
+        )
+    }
+
+    private fun clearSecureSession() {
+        sessionAuthenticated = false
+        handler.removeCallbacks(sessionTimeoutRunnable)
     }
 
     override fun onCreate() {
@@ -174,6 +208,7 @@ class WakeWordService : Service() {
 
         active = true
         mode = Mode.WAKE
+        clearSecureSession()
 
         recognizer?.destroy()
 
@@ -356,6 +391,21 @@ class WakeWordService : Service() {
 
         isListening = false
 
+        // Already authenticated: do not verify again.
+        if (sessionAuthenticated) {
+            handler.removeCallbacks(sessionTimeoutRunnable)
+
+            updateNotification("Secure session active")
+
+            speakText("Yes sir. Please speak normally.") {
+                refreshSessionTimeout()
+                processing = false
+                startRecognition()
+            }
+
+            return
+        }
+
         updateNotification("Checking your voice")
 
         speakText("Yes sir. Please speak normally.") {
@@ -394,6 +444,7 @@ class WakeWordService : Service() {
                 if (!active) return@post
 
                 if (score == null) {
+                    clearSecureSession()
                     processing = false
                     mode = Mode.WAKE
                     updateNotification("Voice check failed")
@@ -412,19 +463,29 @@ class WakeWordService : Service() {
                 )
 
                 if (similarity >= VOICE_MATCH_THRESHOLD) {
+
+                    sessionAuthenticated = true
+                    refreshSessionTimeout()
+
                     processing = false
                     mode = Mode.COMMAND
-                    updateNotification("Voice matched")
+
+                    updateNotification("Secure session active")
 
                     speakText(
                         "Voice matched. How can I help you, sir?"
                     ) {
+                        refreshSessionTimeout()
                         startRecognition()
                     }
 
                 } else {
+
+                    clearSecureSession()
+
                     processing = false
                     mode = Mode.WAKE
+
                     updateNotification("Voice not matched")
 
                     speakAndResume(
@@ -441,8 +502,6 @@ class WakeWordService : Service() {
         processing = true
         updateNotification("JARVIS is thinking")
 
-        // Convert saved conversation into the same JSON format
-        // used by MainActivity.
         val history = JSONArray()
 
         memory.getConversation()
@@ -469,7 +528,6 @@ class WakeWordService : Service() {
                 }
             }
 
-        // Save current command after preparing previous history.
         memory.saveConversation("You: $command")
 
         Thread {
@@ -490,7 +548,6 @@ class WakeWordService : Service() {
                     "application/json"
                 )
 
-                // History is now a JSON array, not a plain String.
                 val body = JSONObject().apply {
                     put("message", command)
                     put("history", history)
@@ -554,6 +611,10 @@ class WakeWordService : Service() {
         if (!active) return
 
         speakText(text) {
+            if (sessionAuthenticated) {
+                refreshSessionTimeout()
+            }
+
             startRecognition()
         }
     }
@@ -646,6 +707,7 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         active = false
 
+        clearSecureSession()
         handler.removeCallbacks(restartRunnable)
 
         try {
