@@ -50,10 +50,11 @@ jobs:
       - name: Show Voice Model Details
         run: |
           cat app/src/main/assets/voice/manifest.json
+          echo ""
           ls -lh app/src/main/assets/voice/
           wc -c app/src/main/assets/voice/fbank-80x201-f32.bin
 
-      - name: Inspect FBANK Binary
+      - name: Inspect FBANK Matrix
         run: |
           python -m pip install numpy
 
@@ -64,11 +65,32 @@ jobs:
           data = np.fromfile(path, dtype="<f4")
 
           print("FLOAT COUNT:", len(data))
-          print("FIRST 20 VALUES:", data[:20])
-          print("MIN:", data.min())
-          print("MAX:", data.max())
-          print("NONZERO:", np.count_nonzero(data))
-          print("POSSIBLE SHAPE:", len(data) // 80, "x 80")
+          print("EXPECTED FLOAT COUNT:", 80 * 201)
+
+          if len(data) != 80 * 201:
+              raise ValueError("Unexpected FBANK matrix size")
+
+          matrix = data.reshape(80, 201)
+
+          print("\nMATRIX SHAPE:", matrix.shape)
+          print("FIRST 30 VALUES:", data[:30])
+          print("MIN:", matrix.min())
+          print("MAX:", matrix.max())
+          print("NONZERO:", np.count_nonzero(matrix))
+
+          print("\nNONZERO VALUES PER MEL FILTER:")
+          print(np.count_nonzero(matrix, axis=1))
+
+          print("\nNONZERO VALUES PER FREQUENCY BIN:")
+          print(np.count_nonzero(matrix, axis=0))
+
+          print("\nFIRST 5 MEL FILTERS:")
+          print(matrix[:5, :20])
+
+          print("\nLAST 5 MEL FILTERS:")
+          print(matrix[-5:, -20:])
+
+          print("\nALL VALUES FINITE:", np.isfinite(matrix).all())
           PY
 
       - name: Inspect Voice Model
