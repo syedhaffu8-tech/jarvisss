@@ -49,16 +49,27 @@ jobs:
 
       - name: Show Voice Model Details
         run: |
-          echo "========== MODEL MANIFEST =========="
           cat app/src/main/assets/voice/manifest.json
-
-          echo ""
-          echo "========== MODEL FILES =========="
           ls -lh app/src/main/assets/voice/
-
-          echo ""
-          echo "========== FBANK BINARY SIZE =========="
           wc -c app/src/main/assets/voice/fbank-80x201-f32.bin
+
+      - name: Inspect FBANK Binary
+        run: |
+          python -m pip install numpy
+
+          python - <<'PY'
+          import numpy as np
+
+          path = "app/src/main/assets/voice/fbank-80x201-f32.bin"
+          data = np.fromfile(path, dtype="<f4")
+
+          print("FLOAT COUNT:", len(data))
+          print("FIRST 20 VALUES:", data[:20])
+          print("MIN:", data.min())
+          print("MAX:", data.max())
+          print("NONZERO:", np.count_nonzero(data))
+          print("POSSIBLE SHAPE:", len(data) // 80, "x 80")
+          PY
 
       - name: Inspect Voice Model
         run: |
