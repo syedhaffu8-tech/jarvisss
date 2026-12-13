@@ -25,11 +25,13 @@ class VoiceAuthenticator(context: Context) {
         private const val MEL_BINS = 80
         private const val FREQ_BINS = 201
         private const val EMBEDDING_SIZE = 192
+
         private const val PREFS = "jarvis_voice_auth"
         private const val PROFILE_KEY = "voice_embedding"
     }
 
     private val appContext = context.applicationContext
+
     private val environment = OrtEnvironment.getEnvironment()
 
     private val preferences = appContext.getSharedPreferences(
@@ -37,7 +39,10 @@ class VoiceAuthenticator(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    private val modelFile = copyAsset("voice/ecapa-speaker-v1.onnx")
+    private val modelFile = copyAsset(
+        "voice/ecapa-speaker-v1.onnx"
+    )
+
     private val filterbank = loadFilterbank()
 
     private val session: OrtSession = environment.createSession(
@@ -82,7 +87,10 @@ class VoiceAuthenticator(context: Context) {
         }
     }
 
-    private fun makeFeatures(pcm: ShortArray): Pair<FloatArray, Int> {
+    private fun makeFeatures(
+        pcm: ShortArray
+    ): Pair<FloatArray, Int> {
+
         require(pcm.size >= SAMPLE_RATE * 2) {
             "Voice recording must be at least 2 seconds"
         }
@@ -222,6 +230,7 @@ class VoiceAuthenticator(context: Context) {
             } finally {
                 result.close()
             }
+
         } finally {
             featureTensor.close()
             lengthTensor.close()
@@ -277,6 +286,16 @@ class VoiceAuthenticator(context: Context) {
         return enrolled.indices.sumOf {
             enrolled[it].toDouble() * current[it].toDouble()
         }.toFloat()
+    }
+
+    fun enrollFromMicrophone() {
+        val pcm = VoiceRecorder.record(10_000)
+        enroll(pcm)
+    }
+
+    fun verifyFromMicrophone(): Float {
+        val pcm = VoiceRecorder.record(4_000)
+        return similarityToEnrollment(pcm)
     }
 
     fun close() {
