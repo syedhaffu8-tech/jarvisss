@@ -142,11 +142,6 @@ class WakeWordService : Service() {
 
                     if (waiting != null) {
                         speakNow(waiting)
-                        val action = pendingAfterSpeech
-                        pendingAfterSpeech = null
-                        if (action != null) {
-                            pendingAfterSpeech = action
-                        }
                     } else if (active) {
                         startRecognition()
                     }
@@ -255,6 +250,23 @@ class WakeWordService : Service() {
 
                     if (mode == Mode.WAKE) {
 
+                        // Call commands work without saying Hey Jarvis.
+                        if (
+                            !spokenText.isNullOrBlank() &&
+                            handleCallCommand(spokenText)
+                        ) {
+                            return
+                        }
+
+                        // App commands also work without saying Hey Jarvis.
+                        if (
+                            !spokenText.isNullOrBlank() &&
+                            isAppLaunchCommand(spokenText)
+                        ) {
+                            launchRequestedApp(spokenText)
+                            return
+                        }
+
                         if (checkWakeWord(results)) {
                             onWakeDetected()
                         } else {
@@ -307,7 +319,7 @@ class WakeWordService : Service() {
 
         if (mode == Mode.WAKE) {
             wakeTriggered = false
-            updateNotification("Listening for Hey Jarvis")
+            updateNotification("Listening for Hey Jarvis or direct commands")
         } else {
             updateNotification("Listening for your command")
         }
@@ -351,6 +363,92 @@ class WakeWordService : Service() {
             isListening = false
             scheduleRestart()
         }
+    }
+
+    private fun normalizeCommand(command: String): String {
+        return command
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun handleCallCommand(command: String): Boolean {
+        val text = normalizeCommand(command)
+
+        val pickCommands = listOf(
+            "pick call",
+            "pick the call",
+            "answer call",
+            "answer the call",
+            "answer phone",
+            "answer the phone",
+            "call uthao",
+            "phone uthao"
+        )
+
+        val cutCommands = listOf(
+            "cut call",
+            "cut the call",
+            "end call",
+            "end the call",
+            "hang up",
+            "disconnect call",
+            "call kaato",
+            "phone kaato"
+        )
+
+        val isPickCommand = pickCommands.any {
+            text == it || text.endsWith(" $it")
+        }
+
+        val isCutCommand = cutCommands.any {
+            text == it || text.endsWith(" $it")
+        }
+
+        if (!isPickCommand && !isCutCommand) {
+            return false
+        }
+
+        if (processing || !active) {
+            return true
+        }
+
+        processing = true
+        mode = Mode.WAKE
+
+        val success = try {
+            if (isPickCommand) {
+                CallControlService.answerCall()
+            } else {
+                CallControlService.endCall()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Call command failed", e)
+            false
+        }
+
+        val reply = when {
+            isPickCommand && success ->
+                "Answering the call, sir."
+
+            isPickCommand ->
+                "No incoming call found, sir."
+
+            isCutCommand && success ->
+                "Ending the call, sir."
+
+            else ->
+                "No active call found, sir."
+        }
+
+        updateNotification(
+            if (success) "Call command executed"
+            else "Call command not available"
+        )
+
+        speakAndResume(reply)
+        return true
     }
 
     private fun checkWakeWord(results: Bundle?): Boolean {
@@ -533,7 +631,7 @@ class WakeWordService : Service() {
     }
 
     private fun launchRequestedApp(command: String) {
-        if (!active) return
+        if (!active || processing) return
 
         processing = true
         updateNotification("Opening requested app")
@@ -571,6 +669,10 @@ class WakeWordService : Service() {
 
     private fun processCommand(command: String) {
         if (processing || !active) return
+
+        if (handleCallCommand(command)) {
+            return
+        }
 
         if (isAppLaunchCommand(command)) {
             launchRequestedApp(command)
