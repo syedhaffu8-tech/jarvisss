@@ -36,6 +36,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val MIC_PERMISSION = 100
+        private const val NOTIFICATION_PERMISSION = 101
     }
 
     private var tts: TextToSpeech? = null
@@ -341,6 +342,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION
+            )
+            return
+        }
+
+        launchWakeWordService()
+    }
+
+    private fun launchWakeWordService() {
         try {
             val intent = Intent(this, WakeWordService::class.java)
 
@@ -350,19 +367,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 startService(intent)
             }
 
-            status.text = "JARVIS BACKGROUND STARTING"
+            status.text = "JARVIS SERVICE START REQUESTED"
             resultText.text =
-                "Background voice service is starting, sir."
-
-        } catch (e: SecurityException) {
-            status.text = "SERVICE PERMISSION ERROR"
-            resultText.text =
-                e.message ?: "Android did not allow the microphone service."
+                "Starting background voice service..."
 
         } catch (e: Exception) {
             status.text = "SERVICE START FAILED"
-            resultText.text =
-                e.message ?: "Unable to start Jarvis service."
+            resultText.text = e.toString()
         }
     }
 
@@ -387,16 +398,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             grantResults
         )
 
-        if (requestCode == MIC_PERMISSION) {
-            if (
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                checkEnrollment()
-            } else {
-                status.text = "MICROPHONE PERMISSION DENIED"
-                resultText.text =
-                    "Microphone permission is required for voice enrollment."
+        when (requestCode) {
+            MIC_PERMISSION -> {
+                if (
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    checkEnrollment()
+                } else {
+                    status.text = "MICROPHONE PERMISSION DENIED"
+                    resultText.text =
+                        "Microphone permission is required."
+                }
+            }
+
+            NOTIFICATION_PERMISSION -> {
+                // Start service even if notification permission
+                // was denied. Android may hide its notification
+                // from the notification drawer.
+                launchWakeWordService()
             }
         }
     }
