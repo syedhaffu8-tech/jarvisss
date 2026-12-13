@@ -54,7 +54,6 @@ class WakeWordService : Service() {
     private var ttsReady = false
     private var wakeTriggered = false
 
-    // Secure session state
     private var sessionAuthenticated = false
 
     private var pendingSpeech: String? = null
@@ -67,14 +66,15 @@ class WakeWordService : Service() {
         startRecognition()
     }
 
-    // Expire authentication after 2 minutes of inactivity.
     private val sessionTimeoutRunnable = Runnable {
         sessionAuthenticated = false
 
         Log.i(TAG, "Secure session expired")
 
         if (active) {
-            updateNotification("Session expired. Voice verification required")
+            updateNotification(
+                "Session expired. Voice verification required"
+            )
         }
     }
 
@@ -178,7 +178,6 @@ class WakeWordService : Service() {
             }
 
         } catch (e: Exception) {
-
             Log.e(TAG, "Foreground service failed", e)
 
             Toast.makeText(
@@ -391,7 +390,6 @@ class WakeWordService : Service() {
 
         isListening = false
 
-        // Already authenticated: do not verify again.
         if (sessionAuthenticated) {
             handler.removeCallbacks(sessionTimeoutRunnable)
 
@@ -496,8 +494,89 @@ class WakeWordService : Service() {
         }.start()
     }
 
+    // Detect app-opening commands before sending anything to Gemini.
+    private fun isKnownAppCommand(command: String): Boolean {
+        val apps = listOf(
+            "youtube",
+            "whatsapp",
+            "instagram",
+            "facebook",
+            "bgmi",
+            "pubg",
+            "battlegrounds",
+            "chrome",
+            "gmail",
+            "google maps",
+            "maps",
+            "play store",
+            "free fire"
+        )
+
+        return apps.any { command.contains(it) }
+    }
+
+    private fun isAppLaunchCommand(command: String): Boolean {
+        val lower = command.lowercase(Locale.ROOT)
+
+        val openWords = listOf(
+            "open",
+            "launch",
+            "khol",
+            "kholo",
+            "khol do",
+            "chalao",
+            "start"
+        )
+
+        return isKnownAppCommand(lower) ||
+            openWords.any { lower.contains(it) }
+    }
+
+    private fun launchRequestedApp(command: String) {
+        if (!active) return
+
+        processing = true
+        updateNotification("Opening requested app")
+
+        memory.saveConversation("You: $command")
+
+        val opened = try {
+            AppLauncher.launch(this, command)
+        } catch (e: Exception) {
+            Log.e(TAG, "App launch failed", e)
+            null
+        }
+
+        val reply = if (opened != null) {
+            "Opening $opened, sir."
+        } else {
+            "Sorry sir, I could not find or open that app."
+        }
+
+        memory.saveConversation("Jarvis: $reply")
+
+        processing = false
+        mode = Mode.WAKE
+
+        updateNotification(
+            if (opened != null) {
+                "Opened $opened"
+            } else {
+                "App could not be opened"
+            }
+        )
+
+        speakAndResume(reply)
+    }
+
     private fun processCommand(command: String) {
         if (processing || !active) return
+
+        // Handle app commands locally, without calling Gemini.
+        if (isAppLaunchCommand(command)) {
+            launchRequestedApp(command)
+            return
+        }
 
         processing = true
         updateNotification("JARVIS is thinking")
