@@ -11,30 +11,27 @@ class CallControlService : InCallService() {
     companion object {
         private const val TAG = "JarvisCallControl"
 
-        @Volatile
-        private var currentService: CallControlService? = null
+        private val trackedCalls = LinkedHashSet<Call>()
 
+        @Synchronized
         fun answerCall(): Boolean {
-            val service = currentService ?: return false
-
-            val ringingCall = service.calls.firstOrNull {
+            val call = trackedCalls.firstOrNull {
                 it.state == Call.STATE_RINGING
             } ?: return false
 
             return try {
-                ringingCall.answer(VideoProfile.STATE_AUDIO_ONLY)
-                Log.i(TAG, "Incoming call answered")
+                call.answer(VideoProfile.STATE_AUDIO_ONLY)
+                Log.i(TAG, "Call answer requested")
                 true
             } catch (e: Exception) {
-                Log.e(TAG, "Could not answer call", e)
+                Log.e(TAG, "Answer failed", e)
                 false
             }
         }
 
+        @Synchronized
         fun endCall(): Boolean {
-            val service = currentService ?: return false
-
-            val call = service.calls.firstOrNull {
+            val call = trackedCalls.firstOrNull {
                 it.state == Call.STATE_ACTIVE ||
                 it.state == Call.STATE_RINGING ||
                 it.state == Call.STATE_DIALING ||
@@ -43,48 +40,55 @@ class CallControlService : InCallService() {
 
             return try {
                 call.disconnect()
-                Log.i(TAG, "Call disconnected")
+                Log.i(TAG, "Call end requested")
                 true
             } catch (e: Exception) {
-                Log.e(TAG, "Could not end call", e)
+                Log.e(TAG, "End call failed", e)
                 false
             }
         }
 
+        @Synchronized
         fun isCallRinging(): Boolean {
-            return currentService?.calls?.any {
+            return trackedCalls.any {
                 it.state == Call.STATE_RINGING
-            } == true
+            }
         }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        currentService = this
-        Log.i(TAG, "Call control service created")
     }
 
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
-        currentService = this
-        Log.i(TAG, "Call added. State: ${call.state}")
+
+        synchronized(trackedCalls) {
+            trackedCalls.add(call)
+        }
+
+        Log.i(TAG, "Call added: ${call.state}")
+
+        call.registerCallback(object : Call.Callback() {
+            override fun onStateChanged(
+                call: Call,
+                state: Int
+            ) {
+                Log.i(TAG, "Call state changed: $state")
+            }
+        })
     }
 
     override fun onCallRemoved(call: Call) {
+        synchronized(trackedCalls) {
+            trackedCalls.remove(call)
+        }
+
         super.onCallRemoved(call)
         Log.i(TAG, "Call removed")
-
-        if (calls.isEmpty()) {
-            currentService = this
-        }
     }
 
     override fun onDestroy() {
-        if (currentService === this) {
-            currentService = null
+        synchronized(trackedCalls) {
+            trackedCalls.clear()
         }
 
         super.onDestroy()
-        Log.i(TAG, "Call control service destroyed")
     }
 }
